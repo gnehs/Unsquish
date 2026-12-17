@@ -46,12 +46,15 @@ with opaque theme colors.
 
 ## Running it
 
-It needs an M5 Mac (the fused attention kernels use its neural accelerators), `ffmpeg` and
-`ffprobe` on `PATH`, and nsh (`brew install longbridge/tap/nsh`). The app downloads the model
+It needs an M5 Mac (the fused attention kernels use its neural accelerators), ffmpeg
+(`brew install ffmpeg`), and nsh (`brew install longbridge/tap/nsh`). The app downloads the model
 itself; `relayvsr` run by hand still reads `inference/weights` unless given `--weights`.
 
-The app runs `relayvsr` from `PATH`, as `nsh.json`'s capabilities grant commands by name or
-absolute path only. Install it from the repository root, and again after changing the crate:
+`tools.ts` finds `ffmpeg`, `ffprobe` and `relayvsr`: first on `PATH`, then in Homebrew's folders,
+and for `relayvsr` also inside `/Applications/Unsquish.app`. A packaged app started from Finder
+gets a `PATH` without Homebrew, so the fallbacks are what it uses; `nsh.json` grants each path.
+When one is missing, adding a file says what to install. Under `nsh run`, install `relayvsr`
+from the repository root, and again after changing the crate:
 
 ```bash
 cargo install --path crates/relayvsr --bin relayvsr --target-dir target
@@ -74,10 +77,27 @@ weights folder in `UNSQUISH_WEIGHTS`.
 scripts/batch-test.sh
 ```
 
+## Packaging and releases
+
+`scripts/package-macos.sh [version]` builds `relayvsr`, packages the app with `nsh package`,
+copies `relayvsr` into `Unsquish.app/Contents/MacOS`, signs both ad hoc, and writes
+`target/package/Unsquish_<version>.dmg`. The version defaults to `nsh.json`'s.
+
+```bash
+scripts/package-macos.sh 0.1.0
+```
+
+Pushing a tag such as `0.1.0` runs `.github/workflows/release.yml`: it packages the app on a
+macOS 26 runner and publishes the disk image as a GitHub release. A tag with a `-`, such as
+`0.2.0-beta.1`, publishes a pre-release. The workflow can also be run by hand, which builds the
+disk image as an artifact without a release. The app is not notarized, so a downloaded copy needs
+its quarantine attribute removed once; the release notes say how.
+
 ## Limits
 
-- The app is not packaged yet. A packaged app started from Finder gets a minimal `PATH`, so it
-  would need `relayvsr` and `ffmpeg` bundled or found another way.
+- `relayvsr` is found inside the app only when the app is in `/Applications`. Elsewhere, install
+  `relayvsr` on `PATH` or move the app.
+- ffmpeg is not bundled: the app asks for Homebrew's.
 - A task that stops part way starts over; `relayvsr` does not resume yet.
 - An image reports no progress until it is done, so its bar follows the time estimate. Large
   images need a lot of memory. Past 80% of the Mac's memory the task warns that it will be slower

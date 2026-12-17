@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-macos:
+    name: Build macOS DMG
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # MLX builds its neural-accelerator kernels only with SDK 26.2 and a matching target.
+      MACOSX_DEPLOYMENT_TARGET: "26.2"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust-macos26
+          cache-on-failure: false
+
+      - name: Install the Metal toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Install nsh
+        run: brew install longbridge/tap/nsh
+
+      - name: Check the app
+        working-directory: app
+        run: nsh check
+
+      - name: Set the version
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "value=$REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=0.0.0-dev.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package
+        run: scripts/package-macos.sh "${{ steps.version.outputs.value }}"
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsquish-macos-arm64-dmg
+          path: target/package/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish-release:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: build-macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # SemVer pre-release tags such as 0.2.0-beta.1 publish a pre-release that is not marked latest.
+      IS_PRERELEASE: ${{ contains(github.ref_name, '-') }}
+
+    steps:
+      - name: Download macOS DMG
+        uses: actions/download-artifact@v8
+        with:
+          name: unsquish-macos-arm64-dmg
+          path: release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: Unsquish ${{ github.ref_name }}
+          files: release-assets/*.dmg
+          fail_on_unmatched_files: true
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
+          make_latest: ${{ env.IS_PRERELEASE == 'true' && 'false' || 'true' }}
+          generate_release_notes: true
+          body: |
+            Download [Unsquish_${{ github.ref_name }}.dmg](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Unsquish_${{ github.ref_name }}.dmg) and drag Unsquish into Applications.
+
+            It needs a Mac with an M5 chip and ffmpeg (`brew install ffmpeg`). The app downloads the model the first time it runs.
+
+            The app is not notarized. If macOS will not open it, run `xattr -dr com.apple.quarantine /Applications/Unsquish.app` once.
