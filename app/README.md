@@ -80,7 +80,8 @@ scripts/batch-test.sh
   would need `relayvsr` and `ffmpeg` bundled or found another way.
 - A task that stops part way starts over; `relayvsr` does not resume yet.
 - An image reports no progress until it is done, so its bar follows the time estimate. Large
-  images need a lot of memory: on a 64 GB Mac, x4 stops at about 3.8 megapixels and x2 at
-  about 16, and `relayvsr` refuses larger ones before it starts.
+  images need a lot of memory. Past 80% of the Mac's memory the task warns that it will be slower
+  and move other apps into swap, and runs; on a 64 GB Mac, `relayvsr` refuses x4 images over
+  about 9.6 megapixels and x2 over about 35 before it starts.
 - Previews are JPEGs written every two seconds, so the before and after views are lossy copies
   of the frames, up to 3840 pixels wide.

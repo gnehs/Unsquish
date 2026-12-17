@@ -65,6 +65,8 @@ export interface Job {
   preview: Preview | null;
   /** A small still from the input, for the queue's rows. */
   thumbnail: string | null;
+  /** Set when `relayvsr` warns that an image needs more memory than this Mac holds comfortably. */
+  warning: string | null;
 }
 
 /** Found on PATH: `cargo install --path crates/relayvsr` puts it there. */
@@ -206,7 +208,7 @@ export async function add(paths: string[], options: Options): Promise<string[]> 
   for (const input of paths) {
     try {
       const info = await probe(input);
-      const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null };
+      const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null, warning: null };
       jobs.update((list) => [...list, job]);
       thumbnail(job);
     } catch {
@@ -238,7 +240,7 @@ export async function remove(id: string) {
 }
 
 export function retry(id: string) {
-  update(id, () => ({ state: { kind: "queued" }, preview: null }));
+  update(id, () => ({ state: { kind: "queued" }, preview: null, warning: null }));
   pump();
 }
 
@@ -329,6 +331,12 @@ async function start(job: Job) {
         break;
       case "done":
         update(job.id, () => ({ state: { kind: "done", elapsed: event.elapsed, frames: event.frames } }));
+        break;
+      case "warning":
+        if (event.code === "memory_tight") {
+          const warning = t("job.memoryTight", { needed: String(event.needed_gb), installed: String(event.installed_gb) });
+          update(job.id, () => ({ warning }));
+        }
         break;
       case "error":
         failure =

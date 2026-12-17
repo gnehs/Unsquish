@@ -7,7 +7,7 @@
 //! window that decodes it.
 //!
 //! With `--progress json`, stdout carries one JSON event per line for a front end:
-//! `start`, `progress`, `preview` and `done`, or `error` before a non-zero exit.
+//! `start`, `progress`, `preview`, `warning` and `done`, or `error` before a non-zero exit.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -195,16 +195,25 @@ impl Previews {
     }
 }
 
-/// Peak memory footprint of upscaling one image, in GiB: lines through runs on an M5 Pro with int8
-/// Wan (2x model: 8.9, 12.9, 16.9 and 29.9 GiB at 960x540, 1920x1080, 2560x1440 and 3840x2160;
-/// 4x: 13.0, 31.0 and 49.5 GiB at the first three).
-fn image_footprint_gib(scale: usize, width: usize, height: usize) -> f64 {
+/// GPU memory MLX holds at its peak while upscaling one image, in GiB: lines through runs on an
+/// M5 Pro with int8 Wan (2x model: 10.0, 13.0 and 22.2 GiB at 1920x1080, 2560x1440 and
+/// 3840x2160; 4x: 22.1, 35.0, 41.6 and 67.0 GiB at 1920x1080, 2560x1440, 2832x1592 and
+/// 3840x2160). The process's own peak stops following it past about 48 GiB, where MLX starts
+/// to release its buffer cache.
+fn image_peak_gib(scale: usize, width: usize, height: usize) -> f64 {
     let megapixels = (width * height) as f64 / 1e6;
     match scale {
-        2 => 7.3 + 2.7 * megapixels,
-        _ => 7.4 + 11.4 * megapixels,
+        2 => 6.0 + 2.0 * megapixels,
+        _ => 7.2 + 7.2 * megapixels,
     }
 }
+
+/// Past this share of the installed memory an image still finishes, but slower, with other
+/// programs moved to swap: 3840x2160 at 4x peaked at 105% of 64 GB and took 1.6 times as long
+/// as the line through smaller images.
+const MEMORY_TIGHT: f64 = 0.8;
+/// Past this share an image is refused, beyond what has been run.
+const MEMORY_LIMIT: f64 = 1.2;
 
 /// An image too large for this Mac's memory; `--progress json` reports it with code
 /// `image_too_large` and these fields, so a front end can word it.
@@ -230,21 +239,31 @@ impl std::fmt::Display for ImageTooLarge {
 
 impl std::error::Error for ImageTooLarge {}
 
-/// Refuse an image that would need more than 80% of this Mac's memory, which would swap or
-/// be killed partway, and say how large an image fits.
-fn check_image_memory(scale: usize, width: usize, height: usize) -> Result<(), ImageTooLarge> {
+/// The memory an image needs when it is more than this Mac holds comfortably.
+struct MemoryTight {
+    needed_gb: f64,
+    installed_gb: f64,
+}
+
+/// Refuse an image that would need more than `MEMORY_LIMIT` of this Mac's memory, saying how
+/// large an image fits, and flag one past `MEMORY_TIGHT`.
+fn check_image_memory(scale: usize, width: usize, height: usize) -> Result<Option<MemoryTight>, ImageTooLarge> {
     let installed = Command::new("sysctl")
         .args(["-n", "hw.memsize"])
         .output()
         .ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
         .map(|bytes| bytes / (1u64 << 30) as f64);
-    let Some(installed) = installed else { return Ok(()) };
-    let (needed, budget) = (image_footprint_gib(scale, width, height), 0.8 * installed);
-    if needed <= budget {
-        return Ok(());
+    let Some(installed) = installed else { return Ok(None) };
+    let needed = image_peak_gib(scale, width, height);
+    if needed <= MEMORY_TIGHT * installed {
+        return Ok(None);
     }
-    let fits = (budget - image_footprint_gib(scale, 0, 0)) / (image_footprint_gib(scale, 1000, 1000) - image_footprint_gib(scale, 0, 0));
+    if needed <= MEMORY_LIMIT * installed {
+        return Ok(Some(MemoryTight { needed_gb: needed, installed_gb: installed }));
+    }
+    let base = image_peak_gib(scale, 0, 0);
+    let fits = (MEMORY_LIMIT * installed - base) / (image_peak_gib(scale, 1000, 1000) - base);
     Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, scale, size: (width, height) })
 }
 
@@ -290,7 +309,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         return Err(format!("the {scale}x model is not installed: {} is missing", missing.display()).into());
     }
     if image.is_some() {
-        check_image_memory(scale, info.width, info.height)?;
+        if let Some(MemoryTight { needed_gb, installed_gb }) = check_image_memory(scale, info.width, info.height)? {
+            reporter.event(
+                json!({"event": "warning", "code": "memory_tight", "needed_gb": needed_gb.round(), "installed_gb": installed_gb.round()}),
+                || format!("this image needs about {needed_gb:.0} GB of this Mac's {installed_gb:.0} GB: it will run slower and push other programs into swap"),
+            );
+        }
     }
     reporter.event(
         json!({

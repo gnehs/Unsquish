@@ -71,7 +71,7 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 | `--seed N` | Wan noise seed. Default 42. |
 | `--start-frame N`, `--max-frames N` | Upscale part of the input. |
 | `--weights DIR` | Folder with the 4x model's `wan.safetensors` and `flash.safetensors` and the 2x model's `wan_x2.safetensors` and `flash_x2.safetensors`; only the files for the scale asked for need to be there. Default `inference/weights`. |
-| `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, or `error` before a non-zero exit. |
+| `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, `warning` (an image that needs most of the Mac's memory), or `error` before a non-zero exit. |
 | `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
 
 The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 10 to 11 s against 47 s for the 4x model (two alternating runs each, alone on the GPU, with int8 Wan), and peaks at 9.6 GiB against 18.9 GiB. It is not closer to the source than the 4x model with a Lanczos downscale: with the demo downscaled to 480x270 and upscaled back, it is 32.6 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967), the latter measured with bf16 Wan.
@@ -95,11 +95,11 @@ Memory grows with the image's size rather than staying flat as a video's does:
 | 960x540 | 1.0 s, 8.9 GiB | 3.9 s, 13 GiB |
 | 1920x1080 | 4.1 s, 13 GiB | 17 s, 31 GiB |
 | 2560x1440 | 7.5 s, 17 GiB | 32 s, 50 GiB |
-| 3840x2160 | 17 s, 30 GiB | too large for 64 GB |
+| 3840x2160 | 17 s, 30 GiB | 111 s, 68 GiB, with 34 GB moved to swap |
 
 Memory is the process's peak footprint, with Wan's projections in int8.
 
-Before loading the models, the command estimates the peak from a line through these runs and refuses an image that would need more than 80% of the Mac's memory. With `--progress json` the `error` event then carries `"code": "image_too_large"` with `needed_gb`, `installed_gb` and `fits_megapixels`.
+Past the Mac's memory an image still finishes, slower, as macOS moves other programs into swap: 3840x2160 at 4x needs about 105% of 64 GB and runs 1.6 times as long as the smaller sizes predict. Before loading the models, the command estimates MLX's GPU peak, which keeps tracking the image's size after the process's footprint flattens (at about 48 GiB MLX starts to release its buffer cache). It estimates 6.0 + 2.0 GiB per megapixel on the 2x model and 7.2 + 7.2 GiB on the 4x. Over 80% of the Mac's memory, `--progress json` sends a `warning` event with `"code": "memory_tight"`, `needed_gb` and `installed_gb`, and the run goes on. Over 120%, beyond what has been run, it refuses the image with an `error` event carrying `"code": "image_too_large"`, `needed_gb`, `installed_gb` and `fits_megapixels`.
 
 ## Build
 

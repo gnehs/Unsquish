@@ -406,6 +406,12 @@ function Live() {
           <Button label={held() ? t("live.resume") : t("live.hold")} icon={held() ? "play" : "pause"} onPress={() => held.set(held() ? null : job().preview)} />
         ) : null}
       </View>
+      {job().warning && (job().state.kind === "loading" || job().state.kind === "running") ? (
+        <View class="flex-row items-center gap-2 rounded-lg bg-warning-soft px-3 py-2">
+          <Icon name="alert" size={14} color="warning" />
+          <Text class="flex-1 text-[11px] text-warning">{job().warning!}</Text>
+        </View>
+      ) : null}
       {hasPreview() ? (
         <Compare input={() => shown()!.input} output={() => shown()!.output} aspect={() => job().info.width / job().info.height} />
       ) : (
