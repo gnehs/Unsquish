@@ -10,6 +10,17 @@ Changes from upstream:
 - `models/flash/_local_attention.py`: new `tiled` backend, the default for `auto` off CUDA.
 - `inference.py`: prints load time, per-frame time and peak device memory.
 
+Dependencies: torch 2.14.1 instead of upstream's 2.10. On an M5 Pro it was 3.5x to 5.4x faster than 2.10 on the same code; the output stays within the run-to-run variation of the CUDA build.
+
+## Measurements (M5 Pro, 64 GB, bf16, window 16)
+
+| Input | Frames | torch 2.10 | torch 2.14.1 | Peak device memory (2.14.1) | RTX 4070 Ti, int8 ComfyUI build |
+|---|---|---|---|---|---|
+| 624x360 -> 2496x1440 | 20 | 113 s | 33 s | 17.2 GiB | - |
+| 960x540 -> 3840x2160 | 80 | 1291 s | 240 s | 27.3 GiB | ~48 s |
+
+Peak memory stops growing once the Wan cache holds four keyframes.
+
 ## Run
 
 ```bash
