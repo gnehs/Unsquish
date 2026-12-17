@@ -105,6 +105,7 @@
         "selection": "#e6defe",
         "chip": "#ecebef",
         "sidebar-hover": "#0000000d",
+        "sidebar-active": "#00000017",
         "grouped": "#f5f4f8"
       },
       "dark": {
@@ -146,6 +147,7 @@
         "selection": "#3a2f5e",
         "chip": "#2b2832",
         "sidebar-hover": "#ffffff0f",
+        "sidebar-active": "#ffffff1a",
         "grouped": "#17151c"
       }
     }

@@ -53,7 +53,7 @@ type Variant = "primary" | "secondary" | "ghost" | "destructive";
 const surfaces: Record<Variant, string> = {
   primary: "bg-primary hover:bg-primary-hover active:bg-primary-active",
   secondary: "bg-secondary border border-border hover:bg-accent active:bg-muted",
-  ghost: "hover:bg-accent active:bg-muted",
+  ghost: "hover:bg-sidebar-hover active:bg-sidebar-active",
   destructive: "bg-secondary border border-border hover:bg-destructive-soft",
 };
 const labels: Record<Variant, string> = {
