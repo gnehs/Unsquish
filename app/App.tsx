@@ -1,5 +1,6 @@
 import { mount, signal, computed, untracked, View, Text, Scroll, Video } from "nsh";
 import { Compare, fileUrl } from "./Compare";
+import { weights, totalBytes, download, pause, prepare } from "./weights";
 import { Progress, Select } from "nsh/base";
 import { openPath, revealPath } from "nsh/desktop";
 import process from "process";
@@ -139,17 +140,23 @@ const scales: { value: Scale; label: string }[] = [
   { value: 4, label: "x4" },
 ];
 
+/** Processing speed, from seconds per frame. */
+function fps(secondsPerFrame: number) {
+  const rate = 1 / Math.max(secondsPerFrame, 1e-6);
+  return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
+}
+
 function status(job: Job, at: number) {
   const s = job.state;
   switch (s.kind) {
     case "queued":
-      return `等待中 · 預估 ${duration(remaining(job, at))}`;
+      return weights().kind === "ready" ? `等待中 · 預估 ${duration(remaining(job, at))}` : "等待模型下載完成";
     case "loading":
       return "載入模型中…";
     case "running":
-      return `${s.done} / ${s.total} 幀 · ${s.secondsPerFrame.toFixed(2)} 秒/幀 · 剩 ${duration(remaining(job, at))}`;
+      return `${s.done} / ${s.total} 幀 · ${fps(s.secondsPerFrame)} · 剩 ${duration(remaining(job, at))}`;
     case "done":
-      return `完成 · ${s.frames} 幀，用時 ${duration(s.elapsed)}`;
+      return `完成 · ${s.frames} 幀，用時 ${duration(s.elapsed)}（平均 ${fps(s.elapsed / Math.max(1, s.frames))}）`;
     case "failed":
       return `失敗：${s.message}`;
     case "cancelled":
@@ -218,6 +225,61 @@ function JobRow(props: { job: () => Job }) {
   );
 }
 
+function gigabytes(bytes: number) {
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+
+/** Shown until the model is on disk: the download's progress, and pause or resume. */
+function WeightsCard() {
+  const state = weights;
+  const progress = () => {
+    const s = state();
+    return s.kind === "downloading" || s.kind === "paused" || s.kind === "failed" || s.kind === "missing" ? (100 * s.done) / totalBytes : 100;
+  };
+  const line = () => {
+    const s = state();
+    switch (s.kind) {
+      case "checking":
+        return "檢查模型中…";
+      case "missing":
+        return s.done > 0
+          ? `已下載 ${gigabytes(s.done)} / ${gigabytes(totalBytes)}，可以接著下載`
+          : `放大影片需要 RelayVSR 模型，共 ${gigabytes(totalBytes)}，從 Hugging Face 下載一次後存在本機。`;
+      case "downloading": {
+        const left = s.bytesPerSecond > 0 ? ` · 剩 ${duration((totalBytes - s.done) / s.bytesPerSecond)}` : "";
+        return `${gigabytes(s.done)} / ${gigabytes(totalBytes)} · ${(s.bytesPerSecond / 1e6).toFixed(0)} MB/s${left}`;
+      }
+      case "verifying":
+        return `驗證 ${s.file}…`;
+      case "paused":
+        return `已暫停 · ${gigabytes(s.done)} / ${gigabytes(totalBytes)}`;
+      case "failed":
+        return s.message;
+      case "ready":
+        return "";
+    }
+  };
+  return (
+    <View class="rounded-lg border border-sidebar-border bg-background p-3 gap-2">
+      <View class="flex-row items-center gap-2">
+        <Text class="flex-1 text-sm font-medium text-foreground">
+          {state().kind === "failed" ? "模型下載失敗" : state().kind === "missing" ? "需要下載模型" : "下載 RelayVSR 模型"}
+        </Text>
+        {state().kind === "downloading" ? (
+          <Action label="暫停" onPress={pause} />
+        ) : state().kind === "missing" ? (
+          <Action label={`下載 ${gigabytes(totalBytes)}`} primary onPress={download} />
+        ) : state().kind === "paused" || state().kind === "failed" ? (
+          <Action label={state().kind === "failed" ? "重試" : "繼續"} primary onPress={download} />
+        ) : null}
+      </View>
+      {state().kind === "missing" && progress() === 0 ? null : <Progress value={progress()} indeterminate={state().kind === "checking" || state().kind === "verifying"} class="h-1" trackClass="bg-muted rounded-full h-1" indicatorClass="bg-primary rounded-full h-1" />}
+      <Text class={`text-xs ${state().kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{line()}</Text>
+      <Text class="text-[11px] text-muted-foreground">存在「應用程式支援」資料夾。任務可以先加入，模型就緒後會自動開始。</Text>
+    </View>
+  );
+}
+
 function Sidebar() {
   return (
     <View class="w-[420px] border-r border-border bg-sidebar">
@@ -240,6 +302,7 @@ function Sidebar() {
             <Dropdown id="decoder" items={decoders} value={() => defaults().decoder} onChange={(decoder) => defaults.update((d) => ({ ...d, decoder }))} />
           </View>
         </View>
+        {weights().kind !== "ready" ? <WeightsCard /> : null}
         {() => (notice() ? <Text class="text-xs text-destructive" onPress={() => notice.set("")}>{notice()}</Text> : null)}
       </View>
       <Scroll class="flex-1">
@@ -363,4 +426,5 @@ function App() {
   );
 }
 
+prepare();
 mount(App);

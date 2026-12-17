@@ -39,45 +39,61 @@ export function Compare(props: { input: () => string; output: () => string; aspe
   const aspect = computed(() => props.aspect());
   const zoom = signal(1);
   const panes: (ScrollRef | undefined)[] = [];
-  // Set while one pane follows the other, so its own scroll event is not sent back.
-  let following = false;
+  // The pane the user moves leads; the others follow it. Their scroll events come back a frame
+  // or two later and would pull the leader to where it was, so for a moment after the leader's
+  // last event only the leader is followed. -1: the buttons are animating every pane at once.
+  let leader = -1;
+  let leaderUntil = 0;
 
   const follow = (from: number, e: ScrollEvent) => {
     zoom.set(e.zoomScale);
-    if (following) return;
+    const now = Date.now();
+    if (from !== leader && now < leaderUntil) return;
+    leader = from;
+    leaderUntil = now + 250;
     const x = (e.offset.x + e.size.width / 2) / e.zoomScale;
     const y = (e.offset.y + e.size.height / 2) / e.zoomScale;
-    following = true;
     panes.forEach((pane, i) => i !== from && pane?.zoomTo({ scale: e.zoomScale, x, y, animated: false }));
-    following = false;
   };
 
-  const zoomAll = (scale: number, x?: number, y?: number) => panes.forEach((pane) => pane?.zoomTo({ scale, x, y, animated: true }));
+  const zoomAll = (scale: number, x?: number, y?: number) => {
+    leader = -1;
+    leaderUntil = Date.now() + 500;
+    panes.forEach((pane) => pane?.zoomTo({ scale, x, y, animated: true }));
+  };
 
   /** A zoomable pane whose content is the viewport's size, holding the frame box `children` draws in. */
   const Pane = (pane: { index: number; children: (box: ReturnType<typeof fit>) => JSX.Element }) => (
-    <Scroll
-      ref={(ref: ScrollRef) => (panes[pane.index] = ref)}
-      class="flex-1 rounded-lg bg-muted"
-      minimumZoomScale={1}
-      maximumZoomScale={MAX_ZOOM}
-      bouncesZoom={false}
-      centerContent
-      scrollbar={false}
-      onScroll={(e) => follow(pane.index, e)}
-      onLayout={(e) => size.set({ width: e.bounds.size.width, height: e.bounds.size.height })}
-    >
-      <View
-        style={{ width: size().width, height: size().height }}
-        onPress={(e) => {
-          if (e.clickCount !== 2) return;
-          if (zoom() > 1.01) zoomAll(1);
-          else zoomAll(3, e.position.x, e.position.y);
+    // The scroll view stays square: rounded, its corners grow with the zoom. Clipping in a parent
+    // instead cuts the zoomed frame back to its unzoomed box, so the rounded backdrop clips nothing.
+    <View class="flex-1 rounded-lg bg-muted">
+      <Scroll
+        ref={(ref: ScrollRef) => (panes[pane.index] = ref)}
+        testID={`pane-${pane.index}`}
+        class="flex-1"
+        minimumZoomScale={1}
+        maximumZoomScale={MAX_ZOOM}
+        bouncesZoom={false}
+        centerContent
+        scrollbar={false}
+        onScroll={(e) => follow(pane.index, e)}
+        onLayout={(e) => {
+          const { width, height } = e.bounds.size;
+          if (width !== size().width || height !== size().height) size.set({ width, height });
         }}
       >
-        {pane.children(fit(size(), aspect()))}
-      </View>
-    </Scroll>
+        <View
+          style={{ width: size().width, height: size().height }}
+          onPress={(e) => {
+            if (e.clickCount !== 2) return;
+            if (zoom() > 1.01) zoomAll(1);
+            else zoomAll(3, e.position.x, e.position.y);
+          }}
+        >
+          {pane.children(fit(size(), aspect()))}
+        </View>
+      </Scroll>
+    </View>
   );
 
   // `src` is read inside the attribute, so a new preview swaps the image without rebuilding the pane.

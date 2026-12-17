@@ -5,20 +5,26 @@ videos and runs them one at a time through the `relayvsr` command in `crates/rel
 
 - **Batch queue.** Drop videos on the window or choose them with "加入影片…". Each task can be
   x2 or x4 until it starts, and is written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`.
-- **Countdown.** Each task shows its frames, seconds per frame and time left, from the command's
+- **Countdown.** Each task shows its frames, speed in frames per second and time left, from the command's
   own estimate once it runs. The footer shows when the whole queue will finish, estimating queued
   tasks from the speed measured so far per input megapixel.
 - **Preview.** While a task runs, the latest frame shows before and after, zoomable with the
   trackpad (pinch, double-click, or the − and + buttons) in three views: 分割畫面 (side by side,
   zoomed together), 左右拉 (drag the divider across one image) and 洋蔥皮 (fade between them).
   "暫停更新" holds a frame to look at. A finished task plays its video, or shows its last frame.
+- **Model download.** When the model is missing the sidebar offers to download it (10.2 GB) from
+  [kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR) on Hugging Face, pinned to one
+  revision, into `~/Library/Application Support/app.unsquish/weights`; nothing downloads until the
+  user presses the button. It checks free space first, can pause and resume, and checks each
+  file's SHA-256 before using it. Tasks added meanwhile wait and start once it is done.
 - **VideoToolbox.** Encoding defaults to Apple's hardware HEVC encoder and decoding to its
   hardware decoder; both are menus, with x264 and software decoding as alternatives.
 
 ## Running it
 
 It needs an M5 Mac (the fused attention kernels use its neural accelerators), `ffmpeg` and
-`ffprobe` on `PATH`, the weights in `inference/weights`, and nsh (`brew install longbridge/tap/nsh`).
+`ffprobe` on `PATH`, and nsh (`brew install longbridge/tap/nsh`). The app downloads the model
+itself; `relayvsr` run by hand still reads `inference/weights` unless given `--weights`.
 
 The app runs `relayvsr` from `PATH`, as `nsh.json`'s capabilities grant commands by name or
 absolute path only. Install it from the repository root, and again after changing the crate:
@@ -36,7 +42,9 @@ cd app && nsh run
 ## Testing
 
 `scripts/batch-test.sh` runs a batch of two clips, at x4 and x2, through the app on the macOS
-host, then checks that both videos have the expected size, frame count and audio.
+host, then checks that both videos have the expected size, frame count and audio. It needs the
+model downloaded by the app first: the test host has no data directory, so the script names the
+weights folder in `UNSQUISH_WEIGHTS`.
 
 ```bash
 scripts/batch-test.sh
@@ -45,7 +53,7 @@ scripts/batch-test.sh
 ## Limits
 
 - The app is not packaged yet. A packaged app started from Finder gets a minimal `PATH`, so it
-  would need `relayvsr`, `ffmpeg` and the 10 GB of weights bundled or found another way.
+  would need `relayvsr` and `ffmpeg` bundled or found another way.
 - A task that stops part way starts over; `relayvsr` does not resume yet.
 - Previews are JPEGs written every two seconds, so the before and after views are lossy copies
   of the frames, up to 3840 pixels wide.

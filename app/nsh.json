@@ -16,7 +16,13 @@
       "execute": [
         "ffprobe",
         "osascript",
-        "relayvsr"
+        "relayvsr",
+        "curl",
+        "shasum",
+        "df"
+      ],
+      "env": [
+        "UNSQUISH_WEIGHTS"
       ]
     },
     "fs": {

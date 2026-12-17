@@ -2,6 +2,7 @@ import { signal, computed } from "nsh";
 import { Application } from "nsh/desktop";
 import process from "process";
 import fs from "fs/promises";
+import { weights, weightsDir, onReady } from "./weights";
 
 export type Scale = 2 | 4;
 export type Encoder = "hevc-videotoolbox" | "h264-videotoolbox" | "x264";
@@ -192,9 +193,11 @@ async function clearPreviews(id: string) {
   for (const name of await fs.readdir(dir)) await fs.unlink(`${dir}/${name}`).catch(() => {});
 }
 
-/** Start the next queued job when nothing runs. */
+onReady(pump);
+
+/** Start the next queued job when nothing runs and the weights are there. */
 function pump() {
-  if (child) return;
+  if (child || weights().kind !== "ready") return;
   const job = jobs().find((j) => j.state.kind === "queued");
   if (job) start(job);
 }
@@ -213,6 +216,7 @@ async function start(job: Job) {
     "--decoder", job.options.decoder,
     "--progress", "json",
     "--preview-dir", previews,
+    "--weights", weightsDir,
   ];
   try {
     child = process.spawn(binary, args, { lines: true });
