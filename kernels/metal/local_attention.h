@@ -103,6 +103,10 @@ struct LocalAttention {
       int ww,
       float scale_log2) thread {
     const int n = rows * cols;
+    // Key p of the rectangle sits at row p / cols. Integer division by a runtime value is
+    // slow on the GPU; (p + 0.5) / cols in float stays at least 0.5 / cols away from the
+    // next integer, far more than float rounding at these sizes, so floor() is exact.
+    const float inv_cols = 1.0f / float(cols);
     // Keys this lane loads (K and V rows) and keys whose scores it owns.
     const short load_key[4] = {
         short(coord.y), short(coord.y + 8), short(coord.y + 16), short(coord.y + 24)};
@@ -112,7 +116,8 @@ struct LocalAttention {
 #pragma clang loop unroll(full)
       for (short r = 0; r < 4; r++) {
         const int p = min(base + load_key[r], n - 1);
-        const int token = (y0 + p / cols) * width + x0 + p % cols;
+        const int py = int((float(p) + 0.5f) * inv_cols);
+        const int token = (y0 + py) * width + x0 + p - py * cols;
         k_rows[r] = k_plane + token * token_stride + coord.x;
         v_rows[r] = v_plane + token * token_stride + coord.x;
       }
@@ -143,8 +148,9 @@ struct LocalAttention {
 #pragma clang loop unroll(full)
         for (short j = 0; j < 4; j++) {
           const int p = base + h * 16 + coord.x + j;
-          const int ky = y0 + p / cols;
-          const int kx = x0 + p % cols;
+          const int py = int((float(p) + 0.5f) * inv_cols);
+          const int ky = y0 + py;
+          const int kx = x0 + p - py * cols;
 #pragma clang loop unroll(full)
           for (short i = 0; i < 2; i++) {
             const bool allowed = p < n && uint(ky - top[i]) < uint(wh) &&
@@ -178,13 +184,16 @@ struct LocalAttention {
         sum += simd_shuffle_xor(sum, ushort(8));
         l[i] = l[i] * factor[i] + sum;
       }
+      // Once the running max settles, most blocks leave it unchanged: skip the rescale.
+      if (simd_any(factor[0] != 1.0f || factor[1] != 1.0f)) {
 #pragma clang loop unroll(full)
-      for (short f = 0; f < F; f++) {
+        for (short f = 0; f < F; f++) {
 #pragma clang loop unroll(full)
-        for (short i = 0; i < 2; i++) {
+          for (short i = 0; i < 2; i++) {
 #pragma clang loop unroll(full)
-          for (short j = 0; j < 4; j++) {
-            o[f * 8 + i * 4 + j] *= factor[i];
+            for (short j = 0; j < 4; j++) {
+              o[f * 8 + i * 4 + j] *= factor[i];
+            }
           }
         }
       }
