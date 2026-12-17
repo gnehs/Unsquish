@@ -99,8 +99,19 @@ jobs:
           make_latest: ${{ env.IS_PRERELEASE == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           body: |
-            Download [Unsquish_${{ github.ref_name }}.dmg](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Unsquish_${{ github.ref_name }}.dmg) and drag Unsquish into Applications.
+            ### Download
+            ${{ env.IS_PRERELEASE == 'true' && '> This is a pre-release for testing. Homebrew stays on the latest stable version.' || '- Homebrew: `brew install --cask gnehs/tap/unsquish`' }}
+            - [macOS (Apple silicon)](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Unsquish_${{ github.ref_name }}.dmg): drag Unsquish into Applications.
 
-            It needs a Mac with an M5 chip and ffmpeg (`brew install ffmpeg`). The app downloads the model the first time it runs.
+            It needs a Mac with an M5 chip and ffmpeg (`brew install ffmpeg`; the Homebrew cask installs it). The app downloads the model the first time it runs.
 
-            The app is not notarized. If macOS will not open it, run `xattr -dr com.apple.quarantine /Applications/Unsquish.app` once.
+            The app is not notarized. If macOS will not open the downloaded copy, run `xattr -dr com.apple.quarantine /Applications/Unsquish.app` once.
+
+      - name: Trigger Homebrew tap update
+        if: env.IS_PRERELEASE != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          gh workflow run update-casks.yml \
+            --repo gnehs/homebrew-tap \
+            --ref main

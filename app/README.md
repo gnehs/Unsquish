@@ -89,7 +89,10 @@ scripts/package-macos.sh 0.1.0
 
 Pushing a tag such as `0.1.0` runs `.github/workflows/release.yml`: it packages the app on a
 macOS 26 runner and publishes the disk image as a GitHub release. A tag with a `-`, such as
-`0.2.0-beta.1`, publishes a pre-release. The workflow can also be run by hand, which builds the
+`0.2.0-beta.1`, publishes a pre-release. A stable release then runs the `update-casks.yml`
+workflow of `gnehs/homebrew-tap`, which moves the `unsquish` cask to it
+(`brew install --cask gnehs/tap/unsquish`); that needs a `HOMEBREW_TAP_TOKEN` secret allowed to
+run the tap's workflows. The workflow can also be run by hand, which builds the
 disk image as an artifact without a release. The app is not notarized, so a downloaded copy needs
 its quarantine attribute removed once; the release notes say how.
 
