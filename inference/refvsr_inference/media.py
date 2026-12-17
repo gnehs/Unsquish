@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from fractions import Fraction
 from pathlib import Path
@@ -12,6 +13,14 @@ import torch
 from PIL import Image
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def _publish(temporary: Path, path: Path):
+    """Move a finished temporary file into place with normal (umask) permissions."""
+    umask = os.umask(0)
+    os.umask(umask)
+    temporary.chmod(0o666 & ~umask)
+    temporary.replace(path)
 
 
 def _video_stream(container):
@@ -118,8 +127,115 @@ class VideoWriter:
                     self.container.mux(packet)
                 self.container.close()
                 self.container = None
-                self.temporary.replace(self.path)
+                _publish(self.temporary, self.path)
         finally:
             if self.container is not None:
                 self.container.close()
             self.temporary.unlink(missing_ok=True)
+
+
+# Audio codecs MP4 can carry as-is; anything else is re-encoded to AAC.
+_MP4_AUDIO = {"aac", "mp3", "alac", "ac3", "eac3", "opus", "flac"}
+
+
+def _segment_packets(segments, fps, stream):
+    """Video packets of consecutive segments on one timeline, as (seconds, packet)."""
+    offset = Fraction(0)
+    for segment, frames in segments:
+        with av.open(str(segment)) as container:
+            source = _video_stream(container)
+            shift = round(offset / source.time_base)
+            for packet in container.demux(source):
+                if packet.dts is None:
+                    continue
+                packet.pts += shift
+                packet.dts += shift
+                packet.stream = stream
+                yield float(packet.dts * source.time_base), packet
+        offset += Fraction(frames) / fps
+
+
+def _audio_packets(container, source, stream, start, end):
+    """Audio packets in [start, end) seconds of the source, retimed to start at zero."""
+    shift = round(Fraction(start) / source.time_base)
+    encoder = None if source.codec_context.name in _MP4_AUDIO else stream
+    for packet in container.demux(source):
+        if packet.pts is None:
+            continue
+        seconds = float(packet.pts * source.time_base)
+        if seconds < start:
+            continue
+        if seconds >= end:
+            break
+        if encoder is None:
+            packet.pts -= shift
+            if packet.dts is not None:
+                packet.dts -= shift
+            packet.stream = stream
+            yield seconds - start, packet
+            continue
+        for frame in packet.decode():
+            frame.pts -= shift
+            for encoded in encoder.encode(frame):
+                yield float(encoded.pts * encoded.time_base), encoded
+    if encoder is not None:
+        for encoded in encoder.encode():
+            yield float(encoded.pts * encoded.time_base), encoded
+
+
+def assemble(segments, output, *, fps, audio_source=None, audio_start=0.0):
+    """Concatenate (path, frame_count) MP4 segments and copy the matching audio range.
+
+    Writes atomically: the result appears at ``output`` only when complete.
+    """
+    import heapq
+
+    output = Path(output)
+    total = sum(frames for _, frames in segments)
+    handle = tempfile.NamedTemporaryFile(
+        prefix=".refvsr-", suffix=".mp4", dir=output.parent, delete=False
+    )
+    temporary = Path(handle.name)
+    handle.close()
+    audio_container = None
+    try:
+        with av.open(str(segments[0][0])) as first:
+            template = _video_stream(first)
+            out = av.open(str(temporary), mode="w", format="mp4")
+            try:
+                video = out.add_stream_from_template(template)
+                streams = [_segment_packets(segments, fps, video)]
+                if audio_source is not None:
+                    audio_container = av.open(str(audio_source))
+                    if audio_container.streams.audio:
+                        source = audio_container.streams.audio[0]
+                        if source.codec_context.name in _MP4_AUDIO:
+                            audio = out.add_stream_from_template(source)
+                        else:
+                            audio = out.add_stream("aac", rate=source.codec_context.sample_rate)
+                            audio.layout = source.codec_context.layout
+                        end = audio_start + float(Fraction(total) / fps)
+                        streams.append(
+                            _audio_packets(audio_container, source, audio, audio_start, end)
+                        )
+                for _, packet in heapq.merge(*streams, key=lambda item: item[0]):
+                    out.mux(packet)
+            finally:
+                out.close()
+        _publish(temporary, output)
+    finally:
+        if audio_container is not None:
+            audio_container.close()
+        temporary.unlink(missing_ok=True)
+
+
+def video_start_time(path):
+    """Seconds at which the first video frame is presented (0 for image inputs)."""
+    path = Path(path)
+    if path.is_dir() or path.suffix.lower() in IMAGE_SUFFIXES:
+        return 0.0
+    with av.open(str(path)) as container:
+        stream = _video_stream(container)
+        if stream.start_time is None:
+            return 0.0
+        return float(stream.start_time * stream.time_base)

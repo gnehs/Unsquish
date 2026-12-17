@@ -8,7 +8,9 @@ Changes from upstream:
 - `models/wan/transformer.py`: streaming spatial attention uses that spec path off CUDA (FlexAttention has no MPS backend).
 - `checkpoints.py`: off CUDA, the Wan config's `spatial_attention_backend` becomes `flex` (the checkpoint ships `triton`).
 - `models/flash/_local_attention.py`: new `tiled` backend, the default for `auto` off CUDA.
-- `inference.py`: prints load time, per-frame time and peak device memory.
+- `inference.py`: prints load time, per-frame time and peak device memory, and runs through `runtime/job.py` (below).
+- `runtime/streaming.py`: each Wan keyframe's noise is seeded from `(seed, frame index)` instead of one sequential generator, and a stream can start at any keyframe after replaying the keyframes before it. Outputs therefore differ from upstream for the same seed.
+- `media.py`: segment concatenation with audio copy; output files get normal permissions instead of `0600`.
 
 Dependencies: torch 2.14.1 instead of upstream's 2.10. On an M5 Pro it was 3.5x to 5.4x faster than 2.10 on the same code; the output stays within the run-to-run variation of the CUDA build.
 
@@ -32,6 +34,16 @@ curl -L -o weights/wan.safetensors https://huggingface.co/kopper/RelayVSR/resolv
 curl -L -o weights/flash.safetensors https://huggingface.co/kopper/RelayVSR/resolve/main/flash.safetensors
 uv run python inference.py --input clip.mp4 --output out/clip_x4.mp4 --device mps
 ```
+
+## Long videos
+
+The model already streams: it buffers one window (16 frames), keeps the last four Wan keyframes in its KV cache and writes frames as they are decoded, so memory does not grow with length.
+
+For resumability, output goes to `<output>.parts/` as segments of `--segment-frames` frames (default 480). Each segment is published only when complete, so an interrupted run loses at most the segment in progress. Rerunning the same command continues from the first missing segment; changing any setting that affects output (input, range, seed, window, dtype, segment length) is refused. When the stream ends, the segments are joined, the source audio for the processed range is copied (or re-encoded to AAC if MP4 cannot carry it), and the parts folder is removed.
+
+A resumed stream starts one window before the missing segment and first replays `--warmup-keyframes` Wan keyframes (default 4, the KV cache size). In a 180p test, resuming at frame 30 or later reproduced the uninterrupted output exactly when the warmup covered the whole history; with only 1 or 0 warmup keyframes the seam frames differed by 41.5 dB and 39 dB PSNR, recovering to 43-45 dB within the window.
+
+Audio is cut at packet boundaries and the output frame rate is the source's average rate, so variable-frame-rate sources can drift.
 
 ## Tests
 

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import islice
 
@@ -32,6 +33,12 @@ class OutputFrame:
     timings: tuple[tuple[str, DeviceSpan], ...] = ()
 
 
+def keyframe_seed(seed: int, index: int) -> int:
+    """Noise seed for one keyframe, so a stream resumed mid-video draws the same noise."""
+    digest = hashlib.blake2b(f"{seed}:{index}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "little") & (2**63 - 1)
+
+
 def prepare_lr(frame: torch.Tensor, *, device, dtype, stride: int = 8):
     """Normalize native RGB and pad for the Wan latent/patch grid."""
     if frame.ndim != 3 or frame.shape[0] != 3 or frame.dtype != torch.uint8:
@@ -50,6 +57,10 @@ class CollaborativeFrameStream:
     It buffers at most K native frames, retains four (configured) Wan keyframes,
     and resets Flash video history at each overlapping endpoint window. Yielding
     suspends before the next Flash decode, so downstream sees individual frames.
+
+    A stream may start at any keyframe index (a multiple of window_size - 1).
+    ``warmup`` supplies the keyframes before it, oldest first, to refill the
+    Wan KV cache; their outputs are discarded.
     """
 
     def __init__(
@@ -102,13 +113,19 @@ class CollaborativeFrameStream:
             self._prepared_geometry = geometry
 
     @torch.no_grad()
-    def frames(self, source: Iterable[InputFrame]) -> Iterator[OutputFrame]:
+    def frames(
+        self, source: Iterable[InputFrame], warmup: Sequence[InputFrame] = ()
+    ) -> Iterator[OutputFrame]:
         iterator = iter(source)
         first = next(iterator, None)
         if first is None:
             raise ValueError("Cannot infer an empty stream.")
-        if first.index != 0:
-            raise ValueError("A new stream must start at frame 0.")
+        step = self.window_size - 1
+        if first.index % step:
+            raise ValueError(f"A stream must start at a keyframe index (multiple of {step}).")
+        expected = [first.index - step * (len(warmup) - i) for i in range(len(warmup))]
+        if [packet.index for packet in warmup] != expected or (expected and expected[0] < 0):
+            raise ValueError("Warmup must be the consecutive keyframes before the first frame.")
         shape = tuple(first.rgb.shape)
         h, w = shape[-2:]
         patch = self.wan.config.patch_size
@@ -116,17 +133,21 @@ class CollaborativeFrameStream:
         ph, pw = h + (-h) % stride, w + (-w) % stride
         self.prepare(h, w)
         wan_state = self.pipeline.create_streaming_state(self.wan)
-        generator = (
-            None
-            if self.seed is None
-            else [torch.Generator(device=self.device).manual_seed(self.seed)]
-        )
         self.last_keyframe_indices.clear()
         self.keyframe_count = 0
 
         pending_timings = []
 
-        def keyframe(packet):
+        def keyframe(packet, prepare_flash=True):
+            generator = (
+                None
+                if self.seed is None
+                else [
+                    torch.Generator(device=self.device).manual_seed(
+                        keyframe_seed(self.seed, packet.index)
+                    )
+                ]
+            )
             span = DeviceSpan(self.device)
             native = prepare_lr(packet.rgb, device=self.device, dtype=self.dtype, stride=stride)
             upsampled = F.interpolate(native, scale_factor=4, mode="bilinear", align_corners=False)
@@ -147,10 +168,18 @@ class CollaborativeFrameStream:
             self.keyframe_count += 1
             if self.capture_state:
                 self.last_wan_latent = latent
+            if not prepare_flash:
+                return latent, None
             span = DeviceSpan(self.device)
             prepared = self.flash.prepare_condition(latent) if self.reuse_endpoint_kv else None
             pending_timings.append(("flash_condition", span.finish()))
             return latent, prepared
+
+        for packet in warmup:
+            if tuple(packet.rgb.shape) != shape:
+                raise ValueError("Warmup frames must match the stream dimensions.")
+            keyframe(packet, prepare_flash=False)
+        pending_timings.clear()
 
         # First condition can be computed while the producer collects lookahead.
         start_latent, start_prepared = keyframe(first)

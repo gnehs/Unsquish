@@ -11,9 +11,10 @@ from pathlib import Path
 import torch
 
 from refvsr_inference.checkpoints import load_checkpoints
-from refvsr_inference.media import VideoWriter, input_fps, iter_frames
+from refvsr_inference.media import input_fps
 from refvsr_inference.models.wan.sampling import WanVSRPipeline
-from refvsr_inference.runtime.streaming import CollaborativeFrameStream, InputFrame
+from refvsr_inference.runtime.job import Job, JobSpec
+from refvsr_inference.runtime.streaming import CollaborativeFrameStream
 
 
 def parse_args():
@@ -42,6 +43,17 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cpu-threads", type=int, default=8)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--segment-frames",
+        type=int,
+        default=480,
+        help="Frames per resumable segment; a multiple of window-size - 1",
+    )
+    parser.add_argument(
+        "--warmup-keyframes",
+        type=int,
+        help="Wan keyframes replayed before a resumed segment (default: the KV cache size)",
+    )
     return parser.parse_args()
 
 
@@ -100,25 +112,40 @@ def main(args):
         elif device.type == "cuda":
             peak = max(peak, torch.cuda.max_memory_allocated(device))
 
-    frames = iter_frames(args.input, max_frames=args.max_frames, start_frame=args.start_frame)
-    packets = (InputFrame(i, rgb, source_time=i / float(fps)) for i, rgb in enumerate(frames))
+    job = Job(
+        JobSpec(
+            input=str(args.input.resolve()),
+            start_frame=args.start_frame,
+            max_frames=args.max_frames,
+            fps=str(fps),
+            window_size=args.window_size,
+            seed=args.seed,
+            dtype=args.dtype,
+            segment_frames=args.segment_frames,
+        ),
+        args.output,
+    )
     started = time.perf_counter()
-    try:
-        with VideoWriter(args.output, fps) as writer:
-            for result in stream.frames(packets):
-                rgb = result.rgb[0].add(1).mul_(127.5).clamp_(0, 255).to(torch.uint8)
-                writer.write(rgb.permute(1, 2, 0).contiguous().cpu())
-                sample_memory()
-                print(
-                    f"frame {result.index}: {time.perf_counter() - started:.1f}s elapsed, "
-                    f"peak {peak / 2**30:.1f} GiB",
-                    flush=True,
-                )
-    finally:
-        packets.close()
-        frames.close()
-    print(f"Saved {writer.frames} frames to {args.output} ({time.perf_counter() - started:.2f}s, peak device memory {peak / 2**30:.1f} GiB)")
 
+    def on_frame(index):
+        sample_memory()
+        print(
+            f"frame {index}: {time.perf_counter() - started:.1f}s elapsed, "
+            f"peak {peak / 2**30:.1f} GiB",
+            flush=True,
+        )
+
+    warmup = args.warmup_keyframes
+    frames = job.run(
+        stream,
+        fps,
+        warmup_keyframes=wan.temporal_context_frames if warmup is None else warmup,
+        on_frame=on_frame,
+    )
+    print(
+        f"Saved {frames} frames to {args.output} ({time.perf_counter() - started:.2f}s, "
+        f"peak device memory {peak / 2**30:.1f} GiB)"
+    )
 
 if __name__ == "__main__":
     main(parse_args())
