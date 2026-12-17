@@ -31,7 +31,7 @@ function AppearanceSample(props: { value: Appearance }) {
         <View class="h-1.5 w-2/3 rounded-full" style={{ backgroundColor: dark ? "#3a3644" : "#dcd9e3" }} />
       </View>
       <View class="flex-1 p-1.5">
-        <View class="flex-1 rounded" style={{ backgroundColor: dark ? "#0f0e12" : "#f0eef4" }} />
+        <View class="flex-1 rounded" style={{ backgroundColor: dark ? "#0c0c0e" : "#eeeef0" }} />
       </View>
     </View>
   );
@@ -68,7 +68,7 @@ function General() {
             const on = () => appearance() === option.value;
             return (
               <View role="button" testID={`appearance-${option.value}`} onPress={() => setAppearance(option.value)} class="items-center gap-2">
-                <View class={`rounded-[11px] p-[3px] border-2 ${on() ? "border-primary" : "border-transparent"}`}>
+                <View class={`rounded-[11px] p-[3px] border-2 transition-colors duration-150 ${on() ? "border-primary" : "border-transparent"}`}>
                   <View class="rounded-lg border border-border overflow-hidden">
                     <AppearanceSample value={option.value} />
                   </View>
@@ -269,7 +269,7 @@ export function Settings() {
                 role="button"
                 testID={`tab-${item.value}`}
                 onPress={() => tab.set(item.value)}
-                class={`w-[76px] items-center gap-1 rounded-lg py-1.5 ${on() ? "bg-accent" : "hover:bg-muted"}`}
+                class={`w-[76px] items-center gap-1 rounded-lg py-1.5 transition-colors duration-150 ${on() ? "bg-accent" : "hover:bg-muted"}`}
               >
                 <Icon name={item.icon} size={20} color={on() ? "primary" : "muted-foreground"} />
                 <Text class={`text-[11px] ${on() ? "font-semibold text-accent-foreground" : "text-muted-foreground"}`}>{t(`settings.${item.value}`)}</Text>

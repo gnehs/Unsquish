@@ -1,4 +1,4 @@
-import { View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
+import { signal, View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
 import { Select } from "nsh/base";
 
 import plus from "./icons/plus.svg";
@@ -29,10 +29,14 @@ import clock from "./icons/clock.svg";
 import gauge from "./icons/gauge.svg";
 import sparkles from "./icons/sparkles.svg";
 import image from "./icons/image.svg";
+import chevronLeft from "./icons/chevron-left.svg";
+import chevronRight from "./icons/chevron-right.svg";
+import chevrons from "./icons/chevrons.svg";
 
 export const icons = {
   plus, minus, settings, x, retry, trash, folder, external, pause, play, fit, split, swipe, onion,
   download, check, alert, globe, sun, sliders, model, film, shield, upload, clock, gauge, sparkles, image,
+  chevronLeft, chevronRight, chevrons,
 };
 export type IconName = keyof typeof icons;
 type Color = { [K in keyof Tokens]: Tokens[K] extends string ? K : never }[keyof Tokens];
@@ -87,7 +91,7 @@ export function Button(props: {
       testID={props.testID}
       accessibilityLabel={props.label ?? props.tooltip}
       onPress={() => !props.disabled && props.onPress()}
-      class={`flex-row items-center justify-center gap-1.5 rounded-md ${md ? "h-8 px-3.5" : "h-7 px-2.5"} ${props.label ? "" : md ? "w-8 px-0" : "w-7 px-0"} ${props.disabled ? "bg-muted" : surfaces[variant()]}`}
+      class={`flex-row items-center justify-center gap-1.5 rounded-md transition-all duration-150 active:scale-[0.97] ${md ? "h-8 px-3.5" : "h-7 px-2.5"} ${props.label ? "" : md ? "w-8 px-0" : "w-7 px-0"} ${props.disabled ? "bg-muted" : surfaces[variant()]}`}
     >
       {props.icon ? <Icon name={props.icon} size={md ? 16 : 14} color={props.disabled ? "muted-foreground" : inks[variant()]} /> : null}
       {props.label ? (
@@ -107,9 +111,22 @@ export function Segmented<T extends string | number>(props: {
   size?: "sm" | "md";
 }) {
   const md = props.size === "md";
+  // Where each option sits, so the thumb slides between them rather than jumping.
+  const slots = signal<{ x: number; width: number }[]>([]);
+  const thumb = () => slots()[props.options.findIndex((o) => o.value === props.value())];
   return (
-    <View class={`flex-row rounded-lg bg-segment p-[3px] gap-[2px]`}>
-      {props.options.map((option) => {
+    <View class="flex-row rounded-lg bg-segment p-[3px] gap-[2px]">
+      <View
+        class="absolute top-[3px] bottom-[3px] rounded-md bg-segment-thumb shadow-sm"
+        style={{
+          left: thumb()?.x ?? 0,
+          width: thumb()?.width ?? 0,
+          opacity: thumb() ? 1 : 0,
+          transitionProperty: "all",
+          transitionTimingFunction: "spring(520, 38)",
+        }}
+      />
+      {props.options.map((option, index) => {
         const on = () => props.value() === option.value;
         return (
           <View
@@ -117,11 +134,19 @@ export function Segmented<T extends string | number>(props: {
             testID={`${props.id}-${option.value}`}
             accessibilityLabel={option.label}
             onPress={() => props.onChange(option.value)}
-            class={`flex-row items-center justify-center gap-1.5 rounded-md ${md ? "h-7 px-3" : "h-[22px] px-2"} ${on() ? "bg-segment-thumb shadow-sm" : "hover:bg-segment-hover"}`}
+            onLayout={(e) => {
+              const slot = { x: e.bounds.origin.x, width: e.bounds.size.width };
+              const old = slots()[index];
+              if (old?.x === slot.x && old.width === slot.width) return;
+              const next = slots().slice();
+              next[index] = slot;
+              slots.set(next);
+            }}
+            class={`flex-row items-center justify-center gap-1.5 rounded-md transition-colors duration-150 ${md ? "h-7 px-3" : "h-[22px] px-2"} ${on() ? "" : "hover:bg-segment-hover"}`}
           >
             {option.icon ? <Icon name={option.icon} size={14} color={on() ? "foreground" : "muted-foreground"} /> : null}
             {option.label ? (
-              <Text class={`${md ? "text-[13px]" : "text-xs"} ${on() ? "text-foreground font-semibold" : "text-muted-foreground font-medium"}`}>
+              <Text class={`${md ? "text-[13px]" : "text-xs"} font-medium ${on() ? "text-foreground" : "text-muted-foreground"}`}>
                 {option.label}
               </Text>
             ) : null}
@@ -145,9 +170,9 @@ export function Dropdown<T extends string>(props: {
       value={props.value()}
       onChange={(e) => e.value && props.onChange(e.value as T)}
       trigger={
-        <View class="flex-row items-center gap-2 h-7 min-w-[220px] rounded-md border border-border bg-secondary pl-2.5 pr-2 hover:bg-accent">
+        <View class="flex-row items-center gap-2 h-7 min-w-[220px] rounded-md border border-border bg-secondary pl-2.5 pr-1.5 transition-colors duration-150 hover:bg-muted">
           <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{props.items().find((i) => i.value === props.value())?.title}</Text>
-          <Text class="text-[9px] text-muted-foreground">▼</Text>
+          <Icon name="chevrons" size={13} />
         </View>
       }
       popupClass="rounded-lg border border-border bg-popover p-1 shadow-lg"
@@ -186,11 +211,15 @@ export function Row(props: { label: string; detail?: string; icon?: IconName; da
 
 const fills = { primary: "bg-primary", success: "bg-success", destructive: "bg-destructive", muted: "bg-muted-foreground" };
 
-export function Bar(props: { value: number; tone?: "primary" | "success" | "destructive" | "muted"; height?: number }) {
+/** `busy` pulses the bar while there is no progress to show yet. */
+export function Bar(props: { value: number; tone?: "primary" | "success" | "destructive" | "muted"; height?: number; busy?: boolean }) {
   const h = props.height ?? 4;
   return (
-    <View class="w-full rounded-full bg-track overflow-hidden" style={{ height: h }}>
-      <View class={`rounded-full ${fills[props.tone ?? "primary"]}`} style={{ height: h, width: `${Math.max(0, Math.min(100, props.value))}%` }} />
+    <View class={`w-full rounded-full bg-track overflow-hidden ${props.busy ? "animate-pulse" : ""}`} style={{ height: h }}>
+      <View
+        class={`rounded-full ${fills[props.tone ?? "primary"]}`}
+        style={{ height: h, width: `${Math.max(0, Math.min(100, props.value))}%`, transitionProperty: "all", transitionDuration: 400, transitionTimingFunction: "ease-out" }}
+      />
     </View>
   );
 }

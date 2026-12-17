@@ -1,7 +1,7 @@
-import { signal, computed, View, Text, Image, Scroll, type JSX, type ScrollRef, type ScrollEvent } from "nsh";
+import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent } from "nsh";
 import { Slider } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Icon, Segmented } from "./ui";
+import { Icon, Segmented, icons } from "./ui";
 
 export type CompareMode = "split" | "swipe" | "onion";
 
@@ -23,9 +23,22 @@ function fit(size: { width: number; height: number }, aspect: number) {
   return { width, height, left: (size.width - width) / 2, top: (size.height - height) / 2 };
 }
 
-function Badge(props: { text: string; side: "left" | "right"; accent?: boolean }) {
+/** The frame's corner radius at no zoom; it shrinks as the frame grows, so the corners look the same. */
+const RADIUS = 10;
+
+type Box = ReturnType<typeof fit>;
+
+/** A label pinned inside a corner of the frame's unzoomed box. It sits over the pane, so it keeps its size as the frame zooms. */
+function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; box: () => Box }) {
+  const inset = () => {
+    const box = props.box();
+    return props.side === "left" ? { left: box.left + 10, top: box.top + 10 } : { right: box.left + 10, top: box.top + 10 };
+  };
   return (
-    <View class={`absolute top-3 ${props.side === "left" ? "left-3" : "right-3"} rounded-full px-2.5 py-1 ${props.accent ? "bg-primary" : "bg-neutral-900"}`}>
+    <View
+      class={`absolute rounded-full px-2.5 py-1 ${props.accent ? "bg-primary" : ""}`}
+      style={{ ...inset(), ...(props.accent ? {} : { backgroundColor: "#16151ab8", backdropFilter: "blur(12px)" }) }}
+    >
       <Text class="text-[11px] font-semibold text-white">{props.text}</Text>
     </View>
   );
@@ -65,7 +78,7 @@ export function Compare(props: { input: () => string; output: () => string; aspe
   };
 
   /** A zoomable pane whose content is the viewport's size, holding the frame box `children` draws in. */
-  const Pane = (pane: { index: number; children: (box: ReturnType<typeof fit>) => JSX.Element }) => (
+  const Pane = (pane: { index: number; children: (box: Box) => JSX.Element }) => (
     // The scroll view stays square: rounded, its corners grow with the zoom. Clipping in a parent
     // instead cuts the zoomed frame back to its unzoomed box, so the rounded backdrop clips nothing.
     <View class="flex-1 rounded-xl bg-canvas">
@@ -99,23 +112,24 @@ export function Compare(props: { input: () => string; output: () => string; aspe
   );
 
   // `src` is read inside the attribute, so a new preview swaps the image without rebuilding the pane.
-  const frame = (box: ReturnType<typeof fit>, src: () => string, opacity: () => number = () => 1) => (
+  const frame = (box: Box, src: () => string, opacity: () => number = () => 1) => (
     <Image
       src={fileUrl(src())}
       class="absolute object-fill"
-      style={{ left: box.left, top: box.top, width: box.width, height: box.height, opacity: opacity() }}
+      style={{ left: box.left, top: box.top, width: box.width, height: box.height, opacity: opacity(), borderRadius: RADIUS / zoom() }}
     />
   );
+  const box = () => fit(size(), aspect());
 
   const Split = () => (
     <View class="flex-1 flex-row gap-2">
       <View class="flex-1">
         <Pane index={0}>{(box) => frame(box, props.input)}</Pane>
-        <Badge text={t("compare.original")} side="left" />
+        <Badge text={t("compare.original")} side="left" box={box} />
       </View>
       <View class="flex-1">
         <Pane index={1}>{(box) => frame(box, props.output)}</Pane>
-        <Badge text="RelayVSR" side="left" accent />
+        <Badge text="RelayVSR" side="left" accent box={box} />
       </View>
     </View>
   );
@@ -132,8 +146,8 @@ export function Compare(props: { input: () => string; output: () => string; aspe
             return (
               <View
                 testID="swipe-frame"
-                class="absolute"
-                style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+                class="absolute overflow-hidden"
+                style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom(), cursor: "ew-resize" }}
                 onPressDown={(e) => place(e.position.x)}
                 onMouseMove={(e) => e.pressedButton === "left" && place(e.position.x)}
               >
@@ -141,20 +155,20 @@ export function Compare(props: { input: () => string; output: () => string; aspe
                 <View class="absolute left-0 top-0 bottom-0 overflow-hidden" style={{ width: at() }}>
                   {frame({ left: 0, top: 0, width: box.width, height: box.height }, props.input)}
                 </View>
-                <View class="absolute top-0 bottom-0 w-[2px] bg-white shadow-md" style={{ left: at() - 1 }} />
+                <View class="absolute top-0 bottom-0 w-[2px] bg-white" style={{ left: at() - 1, boxShadow: "0 0 0 0.5px #00000040, 0 0 8px #00000040" }} />
                 <View
-                  class="absolute size-10 flex-row items-center justify-center gap-1 rounded-full bg-white shadow-lg border border-neutral-200"
-                  style={{ left: at() - 20, top: box.height / 2 - 20 }}
+                  class="absolute h-9 w-9 flex-row items-center justify-center rounded-full bg-white"
+                  style={{ left: at() - 18, top: box.height / 2 - 18, boxShadow: "0 0 0 0.5px #00000026, 0 2px 6px #00000033, 0 8px 20px #00000026" }}
                 >
-                  <Text class="text-[15px] font-bold text-neutral-600">‹</Text>
-                  <Text class="text-[15px] font-bold text-neutral-600">›</Text>
+                  <Image src={icons.chevronLeft as ImageAsset} style={{ width: 13, height: 13, marginRight: -2, tintColor: "#3b3944" }} />
+                  <Image src={icons.chevronRight as ImageAsset} style={{ width: 13, height: 13, marginLeft: -2, tintColor: "#3b3944" }} />
                 </View>
               </View>
             );
           }}
         </Pane>
-        <Badge text={t("compare.original")} side="left" />
-        <Badge text="RelayVSR" side="right" accent />
+        <Badge text={t("compare.original")} side="left" box={box} />
+        <Badge text="RelayVSR" side="right" accent box={box} />
       </View>
     );
   };
@@ -169,7 +183,7 @@ export function Compare(props: { input: () => string; output: () => string; aspe
           </View>
         )}
       </Pane>
-      <Badge text={`RelayVSR ${Math.round(onion() * 100)}%`} side="left" accent />
+      <Badge text={`RelayVSR ${Math.round(onion() * 100)}%`} side="left" accent box={box} />
     </View>
   );
 
@@ -194,7 +208,7 @@ export function Compare(props: { input: () => string; output: () => string; aspe
               onChange={(e) => onion.set((e.value as number) / 100)}
               trackClass="h-1 rounded-full bg-track"
               rangeClass="h-1 rounded-full bg-primary"
-              thumbClass="size-4 rounded-full bg-white border border-border shadow-md"
+              thumbClass="size-4 rounded-full bg-white border border-border shadow-md transition-transform duration-150 active:scale-110"
             />
           ) : (
             <Text class="text-[11px] text-muted-foreground line-clamp-1">
@@ -215,15 +229,15 @@ export function Compare(props: { input: () => string; output: () => string; aspe
         />
         <View class="flex-1 flex-row items-center justify-end gap-1.5">
           <View class="flex-row items-center rounded-lg bg-segment p-[3px]">
-            <View role="button" testID="zoom-out" accessibilityLabel={t("compare.zoomOut")} onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class="size-[26px] items-center justify-center rounded-md hover:bg-segment-hover">
+            <View role="button" testID="zoom-out" accessibilityLabel={t("compare.zoomOut")} onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class="size-[26px] items-center justify-center rounded-md transition-all duration-150 hover:bg-segment-hover active:scale-90">
               <Icon name="minus" size={14} color="foreground" />
             </View>
-            <Text class="w-12 text-center text-xs font-medium text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
-            <View role="button" testID="zoom-in" accessibilityLabel={t("compare.zoomIn")} onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class="size-[26px] items-center justify-center rounded-md hover:bg-segment-hover">
+            <Text class="w-12 text-center text-xs font-medium tabular-nums text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
+            <View role="button" testID="zoom-in" accessibilityLabel={t("compare.zoomIn")} onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class="size-[26px] items-center justify-center rounded-md transition-all duration-150 hover:bg-segment-hover active:scale-90">
               <Icon name="plus" size={14} color="foreground" />
             </View>
           </View>
-          <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} onPress={() => zoomAll(1)} class="size-8 items-center justify-center rounded-lg bg-segment hover:bg-segment-hover">
+          <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} onPress={() => zoomAll(1)} class="size-8 items-center justify-center rounded-lg bg-segment transition-all duration-150 hover:bg-segment-hover active:scale-90">
             <Icon name="fit" size={15} color="foreground" />
           </View>
         </View>
