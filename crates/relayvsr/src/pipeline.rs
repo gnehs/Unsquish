@@ -9,9 +9,6 @@ use crate::error::{Error, Result};
 use crate::flash::model::{FlashModel, PreparedCondition};
 use crate::wan::model::{euler_step, WanModel, WanStream};
 
-/// Input frames are padded to a multiple of this, which the Wan patch grid needs.
-const PAD_STRIDE: usize = 8;
-const SCALE: usize = 4;
 /// The single sampling step: timestep 1000, flowing from sigma 1 to sigma 0.
 const TIMESTEP: f32 = 1000.0;
 const SIGMAS: (f32, f32) = (1.0, 0.0);
@@ -88,8 +85,22 @@ fn bilinear_upsample_4x(x: &Array) -> Result<Array> {
 }
 
 impl<'a> Upscaler<'a> {
-    pub fn new(wan: &'a WanModel, flash: &'a FlashModel, height: usize, width: usize, seed: u64) -> Self {
-        Self { wan, flash, window_size: 16, seed, height, width }
+    pub fn new(wan: &'a WanModel, flash: &'a FlashModel, height: usize, width: usize, seed: u64) -> Result<Self> {
+        if wan.config().upscale_factor() as usize != flash.scale() {
+            return Err(Error::Checkpoint("the Wan and Flash checkpoints are for different scales".into()));
+        }
+        Ok(Self { wan, flash, window_size: 16, seed, height, width })
+    }
+
+    /// Output size over input size: 2 or 4, set by the checkpoints.
+    pub fn scale(&self) -> usize {
+        self.flash.scale()
+    }
+
+    /// Input frames are padded to a multiple of this, which the Wan patch grid needs: two
+    /// latent pixels, 8 at 4x and 16 at 2x.
+    fn pad_stride(&self) -> usize {
+        2 * self.flash.token_stride()
     }
 
     fn frame(&self, index: usize, rgb: Vec<u8>) -> Result<Frame> {
@@ -99,12 +110,17 @@ impl<'a> Upscaler<'a> {
         let shape = [1, self.height as i32, self.width as i32, 3];
         let pixels = Array::from_slice(&rgb, &shape).as_dtype(self.flash.dtype())?;
         let pixels = pixels.divide(Array::from_f32(127.5))?.subtract(Array::from_f32(1.0))?;
-        Ok(Frame { index, rgb, pixels: pad_replicate(&pixels, PAD_STRIDE)? })
+        Ok(Frame { index, rgb, pixels: pad_replicate(&pixels, self.pad_stride())? })
     }
 
     fn keyframe(&self, wan: &mut WanStream, frame: &Frame) -> Result<Keyframe> {
-        let lq = bilinear_upsample_4x(&frame.pixels)?.as_dtype(self.flash.dtype())?;
-        let (h, w) = (lq.shape()[1] / 16, lq.shape()[2] / 16);
+        // The 4x model reads a bilinear 4x upsample; the 2x model reads the frame itself.
+        let lq = match self.scale() {
+            4 => bilinear_upsample_4x(&frame.pixels)?.as_dtype(self.flash.dtype())?,
+            _ => frame.pixels.clone(),
+        };
+        let stride = self.flash.token_stride() as i32;
+        let (h, w) = (frame.pixels.shape()[1] / stride, frame.pixels.shape()[2] / stride);
         let channels = self.wan.config().in_channels;
         let key = random::key(keyframe_seed(self.seed, frame.index))?;
         let noise = random::normal::<f32>(&[1, h, w, channels], None, None, &key)?;
@@ -113,9 +129,9 @@ impl<'a> Upscaler<'a> {
         Ok(Keyframe { prepared: self.flash.prepare_condition(&latent)? })
     }
 
-    /// The upscaled frame as RGB24 bytes, `[4H, 4W, 3]`, cropped to the input size.
+    /// The upscaled frame as RGB24 bytes, `[sH, sW, 3]`, cropped to the input size.
     fn to_rgb(&self, prediction: &Array) -> Result<Vec<u8>> {
-        let (h, w) = ((SCALE * self.height) as i32, (SCALE * self.width) as i32);
+        let (h, w) = ((self.scale() * self.height) as i32, (self.scale() * self.width) as i32);
         let cropped = prediction.index((0, 0..h, 0..w));
         // Same rounding as PyTorch: the arithmetic stays in the model dtype, then truncates.
         let rgb = ops::clip(cropped.add(Array::from_f32(1.0))?.multiply(Array::from_f32(127.5))?, (0.0, 255.0))?

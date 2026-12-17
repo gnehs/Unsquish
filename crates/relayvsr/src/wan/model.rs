@@ -43,6 +43,8 @@ pub struct WanStream {
 impl WanModel {
     pub fn load(ckpt: &mut Checkpoint) -> Result<Self> {
         let config = ckpt.wan_config()?;
+        // The 2x export keeps its input projection in float32; PyTorch runs it in bfloat16.
+        ckpt.cast_floats(Dtype::Bfloat16)?;
         let dim = config.dim();
         let [pt, ph, pw] = config.patch_size;
         if pt != 1 || ph != pw {

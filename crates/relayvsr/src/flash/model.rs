@@ -11,8 +11,8 @@ use crate::flash::attention::LocalAttention;
 use crate::flash::rope::{PlaneRope, HEAD_DIM};
 use crate::nn::{Conv2d, Linear, RmsNorm};
 
-/// LR pixels per token along each axis.
-const TOKEN_STRIDE: usize = 4;
+/// Each token's residual covers `PIXEL_SHUFFLE` output pixels along each axis, at either scale.
+const PIXEL_SHUFFLE: i32 = 16;
 
 struct Block {
     attention_norm: RmsNorm,
@@ -122,7 +122,7 @@ impl FlashModel {
         if config.condition_mode != "endpoints"
             || config.temporal_rope_policy != "current_relative"
             || (s.kind.as_str(), s.boundary.as_str(), s.interval.as_str()) != ("query_centered", "truncated", "half_open")
-            || config.upscale_factor != 4
+            || !matches!(config.upscale_factor, 2 | 4)
             || config.window_size < 1
         {
             return Err(Error::Checkpoint("unsupported Flash configuration".into()));
@@ -138,12 +138,14 @@ impl FlashModel {
         let blocks = (0..v.depth)
             .map(|i| Block::load(ckpt, &format!("backbone.blocks.{i}"), v, hidden, eps))
             .collect::<Result<_>>()?;
-        let pixels = 3 * (TOKEN_STRIDE as i32 * config.upscale_factor).pow(2);
+        let pixels = 3 * PIXEL_SHUFFLE * PIXEL_SHUFFLE;
+        // Tokens sit every 4 LR pixels at 4x and every 8 at 2x, which adds a third stride-2 conv.
+        let third_stride = PIXEL_SHUFFLE / config.upscale_factor / 4;
         let model = Self {
             lr_encoder: [
                 Conv2d::load(ckpt, "lr_encoder.layers.0", [c1, 3, 3, 3], 2, 1)?,
                 Conv2d::load(ckpt, "lr_encoder.layers.2", [c2, c1, 3, 3], 2, 1)?,
-                Conv2d::load(ckpt, "lr_encoder.layers.4", [c3, c2, 3, 3], 1, 1)?,
+                Conv2d::load(ckpt, "lr_encoder.layers.4", [c3, c2, 3, 3], third_stride, 1)?,
                 Conv2d::load(ckpt, "lr_encoder.layers.6", [v.dim, c3, 1, 1], 1, 0)?,
             ],
             lr_norm: RmsNorm::load(ckpt, "lr_encoder.norm", v.dim, eps)?,
@@ -178,11 +180,21 @@ impl FlashModel {
         self.dtype
     }
 
+    /// Output size over input size: 2 or 4.
+    pub fn scale(&self) -> usize {
+        self.config.upscale_factor as usize
+    }
+
+    /// LR pixels per token along each axis, which is also the Wan latent's stride.
+    pub fn token_stride(&self) -> usize {
+        PIXEL_SHUFFLE as usize / self.scale()
+    }
+
     fn rope(&self, temporal: i32, (height, width): (usize, usize)) -> Result<PlaneRope> {
         PlaneRope::new(temporal, height, width, self.config.rope_theta, self.dtype)
     }
 
-    /// Prime the blocks with one Wan latent `[1, h, w, C]` (h, w: the LR size / 4).
+    /// Prime the blocks with one Wan latent `[1, h, w, C]` (h, w: the LR size / token stride).
     pub fn prepare_condition(&self, latent: &Array) -> Result<PreparedCondition> {
         let &[b, h, w, _] = latent.shape() else {
             return Err(Error::Shape("condition latent must be [B, h, w, C]".into()));
@@ -229,14 +241,15 @@ impl FlashModel {
         Ok(FlashStream { condition, video: vec![None; self.blocks.len()], grid, ropes })
     }
 
-    /// Upscale one LR frame `[1, H, W, 3]` in [-1, 1] (H, W multiples of 4) to
-    /// `[1, 4H, 4W, 3]` in the model dtype.
+    /// Upscale one LR frame `[1, H, W, 3]` in [-1, 1] (H, W multiples of the token stride)
+    /// to `[1, sH, sW, 3]` in the model dtype.
     pub fn decode(&self, stream: &mut FlashStream, lr_frame: &Array) -> Result<Array> {
         let &[_, height, width, 3] = lr_frame.shape() else {
             return Err(Error::Shape("LR frame must be [B, H, W, 3]".into()));
         };
-        let grid = (height as usize / TOKEN_STRIDE, width as usize / TOKEN_STRIDE);
-        if !(height as usize).is_multiple_of(TOKEN_STRIDE) || !(width as usize).is_multiple_of(TOKEN_STRIDE) || grid != stream.grid {
+        let stride = self.token_stride();
+        let grid = (height as usize / stride, width as usize / stride);
+        if !(height as usize).is_multiple_of(stride) || !(width as usize).is_multiple_of(stride) || grid != stream.grid {
             return Err(Error::Shape("LR frame does not match the condition grid".into()));
         }
         let lr_frame = lr_frame.as_dtype(self.dtype)?;
@@ -272,7 +285,7 @@ impl FlashModel {
         self.reconstruct(&hidden, &lr_frame)
     }
 
-    /// LR frame to normalized tokens `[B, H*W/16, dim]`.
+    /// LR frame to normalized tokens `[B, (H/stride)*(W/stride), dim]`.
     pub fn encode_lr(&self, lr_frame: &Array) -> Result<Array> {
         let [first, second, third, last] = &self.lr_encoder;
         let mut x = lr_frame.clone();
@@ -287,6 +300,6 @@ impl FlashModel {
     /// Tokens `[B, h*w, dim]` to the bicubic base of `lr_frame` plus the pixel-shuffled residual.
     pub fn reconstruct(&self, hidden: &Array, lr_frame: &Array) -> Result<Array> {
         let pixels = self.residual_projection.forward(&silu(self.spatial_head.forward(hidden)?)?)?;
-        crate::kernels::reconstruct(lr_frame, &pixels)
+        crate::kernels::reconstruct(lr_frame, &pixels, self.config.upscale_factor)
     }
 }

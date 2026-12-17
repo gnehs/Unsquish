@@ -11,6 +11,7 @@ A port of the RelayVSR inference code in `inference/` to Rust on [mlx-rs](https:
 | Wan KV cache, windowed attention, transformer block | Done, relative L2 error 1.1e-3 (block 0) and 2.6e-3 (block 15) against PyTorch bf16 |
 | Wan conditioning, LQ projection, patch embedding, output head, Euler step | Done; over three consecutive 624x360 keyframes the predicted flow is within 1.1e-2 relative L2 (cosine 0.99994) of PyTorch bf16 |
 | Flash decoder | Done; over the first three frames of a 624x360 window the output is within 52 to 54 dB PSNR of PyTorch bf16 |
+| Native 2x model ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) | Done; over the same 624x360 clip the Wan flow is within 9e-3 relative L2 (cosine 0.99996) and the Flash frames within 44 to 52 dB PSNR of PyTorch bf16, and the upscaled clip is 41.1 dB from the PyTorch MPS output |
 | Streaming driver, video I/O, command line | Done; a 960x540 clip upscaled by Rust is 41.4 dB from the PyTorch MPS output and 40.6 dB from CUDA, the same as PyTorch MPS against CUDA (40.6 dB) |
 
 Windowed attention in both models runs the fused Metal kernels from `kernels/metal`, which use the M5's neural accelerators through MetalPerformancePrimitives. They do not compile on M1 to M4.
@@ -64,14 +65,16 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 
 | Option | Meaning |
 |---|---|
-| `--scale 2\|4` | Output size. 2 halves the model's 4x output with Lanczos. Default 4. |
+| `--scale 2\|4` | Output size. 2 runs the native 2x model when `wan_x2.safetensors` and `flash_x2.safetensors` are in the weights folder, and otherwise halves the 4x model's output with Lanczos. Default 4. |
 | `--encoder x264\|h264-videotoolbox\|hevc-videotoolbox` | libx264 at CRF 18 (default), or Apple's hardware encoders at constant quality 75. On the 540p demo's 4K output HEVC at quality 75 is 49 dB from the frames against 51 dB for x264, at two thirds of the size. |
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
 | `--seed N` | Wan noise seed. Default 42. |
 | `--start-frame N`, `--max-frames N` | Upscale part of the input. |
-| `--weights DIR` | Folder with `wan.safetensors` and `flash.safetensors`. Default `inference/weights`. |
+| `--weights DIR` | Folder with `wan.safetensors` and `flash.safetensors`, and optionally the 2x model's `wan_x2.safetensors` and `flash_x2.safetensors`. Default `inference/weights`. |
 | `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, or `error` before a non-zero exit. |
 | `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
+
+The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 27 to 30 s against 72 to 82 s for the 4x model with Lanczos (two alternating runs each, alone on the GPU), and peaks at 17 GiB against 23 GiB. Its output is not closer to the source: with the demo downscaled to 480x270 and upscaled back, it is 32.7 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967) for the 4x model with Lanczos.
 
 The Wan noise comes from MLX's generator, so the output is not bit-identical to the PyTorch pipeline's, which draws it from PyTorch's; the two differ about as much as two PyTorch runs with different seeds.
 
@@ -106,6 +109,20 @@ uv run python tools/dump_wan_stream.py --input clips/demo_360p.mp4 --out fixture
 ```bash
 cd inference
 uv run python tools/dump_flash_stream.py --input clips/demo_360p.mp4 --out fixtures/flash_stream --steps 3
+```
+
+The 2x model's tests read `fixtures/wan_stream_x2` and `fixtures/flash_stream_x2`, recorded the same way with its weights:
+
+```bash
+cd inference
+uv run python tools/dump_wan_stream.py --input clips/demo_360p.mp4 --out fixtures/wan_stream_x2 --keyframes 3 \
+    --wan-checkpoint weights/wan_x2.safetensors --flash-checkpoint weights/flash_x2.safetensors
+```
+
+```bash
+cd inference
+uv run python tools/dump_flash_stream.py --input clips/demo_360p.mp4 --out fixtures/flash_stream_x2 --steps 3 \
+    --wan-checkpoint weights/wan_x2.safetensors --flash-checkpoint weights/flash_x2.safetensors
 ```
 
 ```bash

@@ -14,12 +14,13 @@ fn inference_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../inference")
 }
 
-fn fixture_path(name: &str) -> PathBuf {
-    inference_dir().join(format!("fixtures/flash_stream/{name}.safetensors"))
+/// `scale` is "" for the 4x model and "_x2" for the native 2x one.
+fn fixture_path(scale: &str, name: &str) -> PathBuf {
+    inference_dir().join(format!("fixtures/flash_stream{scale}/{name}.safetensors"))
 }
 
-fn fixture(name: &str) -> HashMap<String, Array> {
-    Array::load_safetensors_with_metadata(fixture_path(name)).expect("fixture").0
+fn fixture(scale: &str, name: &str) -> HashMap<String, Array> {
+    Array::load_safetensors_with_metadata(fixture_path(scale, name)).expect("fixture").0
 }
 
 /// `[B, C, H, W]` to `[B, H, W, C]`.
@@ -48,13 +49,23 @@ fn psnr(actual: &Array, expected: &Array) -> f32 {
 #[test]
 #[ignore = "needs inference/weights and inference/fixtures"]
 fn window_matches_pytorch() {
-    let mut ckpt = Checkpoint::open(inference_dir().join("weights/flash.safetensors")).unwrap();
+    window_matches("");
+}
+
+#[test]
+#[ignore = "needs inference/weights and inference/fixtures"]
+fn window_matches_pytorch_x2() {
+    window_matches("_x2");
+}
+
+fn window_matches(scale: &str) {
+    let mut ckpt = Checkpoint::open(inference_dir().join(format!("weights/flash{scale}.safetensors"))).unwrap();
     let model = FlashModel::load(&mut ckpt, Dtype::Bfloat16).unwrap();
     assert!(ckpt.remaining().is_empty(), "unused tensors: {:?}", ckpt.remaining());
 
     let endpoints: Vec<_> = (0..2)
         .map(|index| {
-            let f = fixture(&format!("endpoint{index}"));
+            let f = fixture(scale, &format!("endpoint{index}"));
             let prepared = model.prepare_condition(&channels_last(&f["latent"])).unwrap();
             let last = prepared.caches.len() - 1;
             for block in [0, last] {
@@ -70,10 +81,10 @@ fn window_matches_pytorch() {
         .collect();
 
     let mut stream = model.begin_stream(&endpoints[0], &endpoints[1]).unwrap();
-    let steps = (0..).take_while(|step| fixture_path(&format!("step{step}")).exists()).count();
+    let steps = (0..).take_while(|step| fixture_path(scale, &format!("step{step}")).exists()).count();
     assert!(steps > 0, "no recorded decode steps");
     for step in 0..steps {
-        let f = fixture(&format!("step{step}"));
+        let f = fixture(scale, &format!("step{step}"));
         let lr_frame = channels_last(&f["lr_frame"]);
         lr_frame.eval().unwrap();
         let start = std::time::Instant::now();

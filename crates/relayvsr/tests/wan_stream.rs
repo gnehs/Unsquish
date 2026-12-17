@@ -13,12 +13,13 @@ fn inference_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../inference")
 }
 
-fn fixture_path(name: &str) -> PathBuf {
-    inference_dir().join(format!("fixtures/wan_stream/{name}.safetensors"))
+/// `scale` is "" for the 4x model and "_x2" for the native 2x one.
+fn fixture_path(scale: &str, name: &str) -> PathBuf {
+    inference_dir().join(format!("fixtures/wan_stream{scale}/{name}.safetensors"))
 }
 
-fn fixture(name: &str) -> (HashMap<String, Array>, HashMap<String, String>) {
-    Array::load_safetensors_with_metadata(fixture_path(name)).expect("fixture")
+fn fixture(scale: &str, name: &str) -> (HashMap<String, Array>, HashMap<String, String>) {
+    Array::load_safetensors_with_metadata(fixture_path(scale, name)).expect("fixture")
 }
 
 /// `[B, C, 1, H, W]` to `[B, H, W, C]`.
@@ -38,9 +39,19 @@ fn compare(actual: &Array, expected: &Array) -> (f32, f32) {
 #[test]
 #[ignore = "needs inference/weights and inference/fixtures"]
 fn keyframes_match_pytorch() {
-    let mut ckpt = Checkpoint::open(inference_dir().join("weights/wan.safetensors")).unwrap();
+    keyframes_match("");
+}
+
+#[test]
+#[ignore = "needs inference/weights and inference/fixtures"]
+fn keyframes_match_pytorch_x2() {
+    keyframes_match("_x2");
+}
+
+fn keyframes_match(scale: &str) {
+    let mut ckpt = Checkpoint::open(inference_dir().join(format!("weights/wan{scale}.safetensors"))).unwrap();
     let model = WanModel::load(&mut ckpt).unwrap();
-    let (conditioning, meta) = fixture("conditioning");
+    let (conditioning, meta) = fixture(scale, "conditioning");
     let timesteps: Vec<f32> = serde_json::from_str(&meta["timesteps"]).unwrap();
     let sigmas: Vec<f32> = serde_json::from_str(&meta["sigmas"]).unwrap();
     let mut stream = model.stream(timesteps[0]).unwrap();
@@ -61,10 +72,10 @@ fn keyframes_match_pytorch() {
         assert!(rel < 1e-2, "{name} relative error {rel}");
     }
 
-    let steps = (0..).take_while(|step| fixture_path(&format!("step{step}")).exists()).count();
+    let steps = (0..).take_while(|step| fixture_path(scale, &format!("step{step}")).exists()).count();
     assert!(steps > 0, "no recorded keyframe steps");
     for step in 0..steps {
-        let (t, _) = fixture(&format!("step{step}"));
+        let (t, _) = fixture(scale, &format!("step{step}"));
         let noise = channels_last(&t["noise"]);
         let lq_frame = channels_last(&t["lq_frame"]);
         lq_frame.eval().unwrap();

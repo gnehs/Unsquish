@@ -48,16 +48,16 @@ impl Checkpoint {
     }
 
     pub fn wan_config(&self) -> Result<WanConfig> {
-        self.config("refvsr-wan-v1")
+        self.config(&["refvsr-wan-v1", "relayvsr-wan-x2-v1"])
     }
 
     pub fn flash_config(&self) -> Result<FlashConfig> {
-        self.config("refvsr-flash-v1")
+        self.config(&["refvsr-flash-v1", "relayvsr-flash-x2-v1"])
     }
 
-    fn config<T: DeserializeOwned>(&self, format: &str) -> Result<T> {
-        if self.metadata("format") != Some(format) {
-            return Err(Error::Checkpoint(format!("not a {format} checkpoint")));
+    fn config<T: DeserializeOwned>(&self, formats: &[&str]) -> Result<T> {
+        if !self.metadata("format").is_some_and(|f| formats.contains(&f)) {
+            return Err(Error::Checkpoint(format!("not a {} checkpoint", formats.join(" or "))));
         }
         let config = self
             .metadata("config")

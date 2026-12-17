@@ -17,7 +17,7 @@ use mlx_rs::Dtype;
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::pipeline::Upscaler;
-use relayvsr::video::{probe, AudioSource, Decoder, Encoder, Encoding, FrameReader, FrameWriter};
+use relayvsr::video::{probe, AudioSource, Decoder, Encoder, FrameReader, FrameWriter};
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
@@ -37,7 +37,10 @@ struct Args {
     seed: u64,
     start_frame: usize,
     max_frames: Option<usize>,
-    encoding: Encoding,
+    /// Output size over input size. 2 runs the native 2x model when its weights are present,
+    /// and otherwise halves the 4x model's output.
+    scale: usize,
+    encoder: Encoder,
     decoder: Decoder,
     json: bool,
     preview_dir: Option<PathBuf>,
@@ -53,7 +56,8 @@ fn parse_args() -> Result<Args, String> {
         seed: 42,
         start_frame: 0,
         max_frames: None,
-        encoding: Encoding { encoder: Encoder::X264, scale: 4 },
+        scale: 4,
+        encoder: Encoder::X264,
         decoder: Decoder::Software,
         json: false,
         preview_dir: None,
@@ -69,10 +73,10 @@ fn parse_args() -> Result<Args, String> {
             "--max-frames" => args.max_frames = Some(number(value("--max-frames")?)? as usize),
             "--weights" => args.weights = PathBuf::from(value("--weights")?),
             "--scale" => match number(value("--scale")?)? {
-                scale @ (2 | 4) => args.encoding.scale = scale as usize,
+                scale @ (2 | 4) => args.scale = scale as usize,
                 _ => return Err("--scale must be 2 or 4".into()),
             },
-            "--encoder" => args.encoding.encoder = value("--encoder")?.parse()?,
+            "--encoder" => args.encoder = value("--encoder")?.parse()?,
             "--decoder" => args.decoder = value("--decoder")?.parse()?,
             "--progress" => {
                 args.json = match value("--progress")?.as_str() {
@@ -139,6 +143,8 @@ struct Previews {
     written: Arc<Mutex<VecDeque<[PathBuf; 2]>>>,
     reporter: Arc<Reporter>,
     input_size: (usize, usize),
+    /// The model's output size over the input size.
+    scale: usize,
 }
 
 impl Previews {
@@ -156,12 +162,12 @@ impl Previews {
         self.last = Some(Instant::now());
         let (input, output) = (input.to_vec(), output.to_vec());
         let (busy, written, reporter) = (self.busy.clone(), self.written.clone(), self.reporter.clone());
-        let (dir, (w, h)) = (self.dir.clone(), self.input_size);
+        let (dir, (w, h), scale) = (self.dir.clone(), self.input_size, self.scale);
         let work = move || {
             let input_path = dir.join(format!("{index:08}-in.jpg"));
             let output_path = dir.join(format!("{index:08}-out.jpg"));
             let saved = write_jpeg(&input, w, h, &input_path)
-                .and_then(|()| write_jpeg(&output, 4 * w, 4 * h, &output_path));
+                .and_then(|()| write_jpeg(&output, scale * w, scale * h, &output_path));
             if saved.is_ok() {
                 reporter.event(
                     json!({"event": "preview", "frame": index, "input": input_path, "output": output_path}),
@@ -193,7 +199,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         (Some(n), Some(max)) => Some(n.min(max)),
         (n, max) => n.or(max),
     };
-    let scale = args.encoding.scale;
+    let scale = args.scale;
+    // The weights folder holds `wan.safetensors` and `flash.safetensors` (4x), and optionally
+    // `wan_x2.safetensors` and `flash_x2.safetensors` (native 2x).
+    let native_x2 = ["wan_x2", "flash_x2"].map(|name| args.weights.join(format!("{name}.safetensors")));
+    let suffix = if scale == 2 && native_x2.iter().all(|path| path.exists()) { "_x2" } else { "" };
+    let model_scale = if suffix.is_empty() { 4 } else { 2 };
     reporter.event(
         json!({
             "event": "start",
@@ -202,13 +213,14 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             "height": info.height,
             "output_width": scale * info.width,
             "output_height": scale * info.height,
+            "model_scale": model_scale,
             "fps": info.fps,
             "output": args.output,
         }),
         || format!("{}x{} at {} fps, {} frames", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string())),
-    );
-    let wan = WanModel::load(&mut Checkpoint::open(args.weights.join("wan.safetensors"))?)?;
-    let flash = FlashModel::load(&mut Checkpoint::open(args.weights.join("flash.safetensors"))?, Dtype::Bfloat16)?;
+    );    let wan = WanModel::load(&mut Checkpoint::open(args.weights.join(format!("wan{suffix}.safetensors")))?)?;
+    let flash = FlashModel::load(&mut Checkpoint::open(args.weights.join(format!("flash{suffix}.safetensors")))?, Dtype::Bfloat16)?;
+    let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed)?;
 
     let frames = FrameReader::open(&args.input, &info, args.decoder)?
         .skip(args.start_frame)
@@ -219,7 +231,9 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         start_seconds: args.start_frame as f64 / info.fps,
         duration_seconds: args.max_frames.map(|n| n as f64 / info.fps),
     });
-    let mut writer = FrameWriter::create(&args.output, 4 * info.width, 4 * info.height, &info.frame_rate, audio, args.encoding)?;
+    let frame = (model_scale * info.width, model_scale * info.height);
+    let size = (scale * info.width, scale * info.height);
+    let mut writer = FrameWriter::create(&args.output, frame, size, &info.frame_rate, audio, args.encoder)?;
     let mut previews = match &args.preview_dir {
         Some(dir) => {
             std::fs::create_dir_all(dir)?;
@@ -231,12 +245,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
                 written: Arc::default(),
                 reporter: reporter.clone(),
                 input_size: (info.width, info.height),
+                scale: model_scale,
             })
         }
         None => None,
     };
 
-    let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed);
     let started = Instant::now();
     let mut finished_at: Vec<f64> = vec![];
     upscaler.run(frames, |index, input, output| {

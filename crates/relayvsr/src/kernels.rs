@@ -242,32 +242,34 @@ const SWIGLU: &str = r#"
     out[i] = T(float(T(g / (1.0f + metal::precise::exp(-g)))) * u);
 "#;
 
-/// Flash's output: `F.interpolate(lr, scale_factor=4, mode="bicubic")` in float32, cast
+/// Flash's output: `F.interpolate(lr, scale_factor=S, mode="bicubic")` in float32, cast
 /// to `T`, plus the residual pixels `[B, h*w, 3*R*R]` shuffled to `[B, h*R, w*R, 3]`.
-/// Output pixel `4i + k` samples source `i + (2k - 3) / 8` with clamped taps.
+/// Output pixel `Si + k` samples source `i + (2k + 1 - S) / 2S` with clamped taps.
 const RECONSTRUCT: &str = r#"
     const uint index = thread_position_in_grid.x;
     if (index >= COUNT) return;
-    const int OW = 4 * W;
+    const int OW = S * W;
     const int c = index % 3;
     const int ox = (index / 3) % OW;
-    const int oy = (index / (3 * OW)) % (4 * H);
-    const int b = index / (3 * OW * 4 * H);
-    // Taps start at i - 2 for phases 0, 1 and at i - 1 for phases 2, 3.
+    const int oy = (index / (3 * OW)) % (S * H);
+    const int b = index / (3 * OW * S * H);
+    // A phase left of its source pixel interpolates from the one before: taps start at i - 2.
     const float A = -0.75f;
     float wy[4], wx[4];
+    int start[2];
     for (int axis = 0; axis < 2; axis++) {
         thread float* w = axis == 0 ? wy : wx;
-        const int phase = (axis == 0 ? oy : ox) % 4;
-        const float t = float((2 * phase + 5) & 7) / 8.0f;
+        const int o = axis == 0 ? oy : ox;
+        const int offset = 2 * (o % S) + 1 - S;
+        start[axis] = o / S - (offset < 0 ? 2 : 1);
+        const float t = float(offset < 0 ? offset + 2 * S : offset) / float(2 * S);
         const float near0 = t, near1 = 1.0f - t, far0 = t + 1.0f, far1 = 2.0f - t;
         w[0] = ((A * far0 - 5.0f * A) * far0 + 8.0f * A) * far0 - 4.0f * A;
         w[1] = ((A + 2.0f) * near0 - (A + 3.0f)) * near0 * near0 + 1.0f;
         w[2] = ((A + 2.0f) * near1 - (A + 3.0f)) * near1 * near1 + 1.0f;
         w[3] = ((A * far1 - 5.0f * A) * far1 + 8.0f * A) * far1 - 4.0f * A;
     }
-    const int y0 = oy / 4 - (oy % 4 < 2 ? 2 : 1);
-    const int x0 = ox / 4 - (ox % 4 < 2 ? 2 : 1);
+    const int y0 = start[0], x0 = start[1];
     const device T* src = lr + b * H * W * 3;
     float sum = 0.0f;
     for (int a = 0; a < 4; a++) {
@@ -279,7 +281,7 @@ const RECONSTRUCT: &str = r#"
         }
         sum += wy[a] * row;
     }
-    const int h = H / 4, w = W / 4;
+    const int h = H * S / R, w = W * S / R;
     const int token = (oy / R) * w + ox / R;
     const float residual = float(pixels[((b * h * w + token) * 3 + c) * R * R + (oy % R) * R + ox % R]);
     out[index] = T(float(T(sum)) + residual);
@@ -312,19 +314,21 @@ pub fn swiglu(x: &Array) -> Result<Array> {
     launch("swiglu", &[("x", x)], SWIGLU, (&shape, x.dtype()), args, (count, THREADGROUP))
 }
 
-/// Bicubic 4x upsample of `lr` `[B, H, W, 3]` plus the pixel-shuffled `pixels`
-/// `[B, (H/4)*(W/4), 3*R*R]` with `R = 16`, in `lr`'s dtype: `[B, 4H, 4W, 3]`.
-pub fn reconstruct(lr: &Array, pixels: &Array) -> Result<Array> {
+/// Bicubic `scale`x upsample of `lr` `[B, H, W, 3]` plus the pixel-shuffled `pixels`
+/// `[B, (H/t)*(W/t), 3*R*R]` with `R = 16` and token stride `t = R / scale`, in `lr`'s
+/// dtype: `[B, scale*H, scale*W, 3]`.
+pub fn reconstruct(lr: &Array, pixels: &Array, scale: i32) -> Result<Array> {
     const R: i32 = 16;
     let &[b, h, w, 3] = lr.shape() else {
         return Err(Error::Shape("LR frame must be [B, H, W, 3]".into()));
     };
-    if h % 4 != 0 || w % 4 != 0 || pixels.shape() != [b, (h / 4) * (w / 4), 3 * R * R] || pixels.dtype() != lr.dtype() {
-        return Err(Error::Shape("residual pixels must be [B, H/4 * W/4, 768] in the LR dtype".into()));
+    let t = R / scale;
+    if !matches!(scale, 2 | 4) || h % t != 0 || w % t != 0 || pixels.shape() != [b, (h / t) * (w / t), 3 * R * R] || pixels.dtype() != lr.dtype() {
+        return Err(Error::Shape(format!("residual pixels must be [B, H/{t} * W/{t}, 768] in the LR dtype")));
     }
-    let shape = [b, 4 * h, 4 * w, 3];
+    let shape = [b, scale * h, scale * w, 3];
     let count = shape.iter().product::<i32>();
     let int = TemplateArg::Int;
-    let args = vec![("T", TemplateArg::Dtype(lr.dtype())), ("COUNT", int(count)), ("H", int(h)), ("W", int(w)), ("R", int(R))];
+    let args = vec![("T", TemplateArg::Dtype(lr.dtype())), ("COUNT", int(count)), ("H", int(h)), ("W", int(w)), ("R", int(R)), ("S", int(scale))];
     launch("flash_reconstruct", &[("lr", lr), ("pixels", pixels)], RECONSTRUCT, (&shape, lr.dtype()), args, (count, THREADGROUP))
 }

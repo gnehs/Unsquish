@@ -195,14 +195,6 @@ impl Encoder {
     }
 }
 
-/// How the upscaled frames are written.
-#[derive(Debug, Clone, Copy)]
-pub struct Encoding {
-    pub encoder: Encoder,
-    /// Output size over input size: 4 keeps the model's output, 2 halves it with Lanczos.
-    pub scale: usize,
-}
-
 /// MP4 encoder fed with RGB24 frames on a background thread. The file appears at its
 /// final path only after [`FrameWriter::finish`] succeeds.
 pub struct FrameWriter {
@@ -215,15 +207,17 @@ pub struct FrameWriter {
 }
 
 impl FrameWriter {
-    /// `width` and `height` are the frames' size, 4x the input.
+    /// Frames of `frame` size (width, height) are written at `size`, resized with Lanczos
+    /// when the two differ.
     pub fn create(
         output: &Path,
-        width: usize,
-        height: usize,
+        frame: (usize, usize),
+        size: (usize, usize),
         frame_rate: &str,
         audio: Option<AudioSource>,
-        encoding: Encoding,
+        encoder: Encoder,
     ) -> Result<Self> {
+        let (width, height) = frame;
         let partial = output.with_extension("partial.mp4");
         let mut command = Command::new("ffmpeg");
         command
@@ -240,19 +234,15 @@ impl FrameWriter {
                 .args(["-map", "0:v", "-map", "1:a:0"])
                 .args(["-c:a", if MP4_AUDIO.contains(&audio.codec) { "copy" } else { "aac" }]);
         }
-        // 4:2:0 needs even dimensions, which a 4x upscale always has.
-        if !width.is_multiple_of(4) || !height.is_multiple_of(4) {
-            return Err(Error::Video("output size must be a 4x upscale".into()));
+        // 4:2:0 needs even dimensions, which a 2x or 4x upscale always has.
+        if !size.0.is_multiple_of(2) || !size.1.is_multiple_of(2) {
+            return Err(Error::Video("output size must be even".into()));
         }
-        match encoding.scale {
-            4 => {}
-            2 => {
-                command.args(["-vf", "scale=iw/2:ih/2:flags=lanczos"]);
-            }
-            scale => return Err(Error::Video(format!("scale must be 2 or 4, not {scale}"))),
+        if size != frame {
+            command.args(["-vf", &format!("scale={}:{}:flags=lanczos", size.0, size.1)]);
         }
         let mut child = command
-            .args(encoding.encoder.args())
+            .args(encoder.args())
             .args(["-pix_fmt", "yuv420p"])
             .args(["-movflags", "+faststart", "-f", "mp4"])
             .arg(&partial)

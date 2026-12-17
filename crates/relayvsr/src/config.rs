@@ -24,6 +24,8 @@ pub struct WanConfig {
     pub spatial_attention_mode: Option<String>,
     pub temporal_context_frames: usize,
     pub temporal_rope: TemporalRope,
+    /// Absent from the 4x checkpoint, which predates it.
+    pub upscale_factor: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,18 +38,29 @@ impl WanConfig {
     pub fn dim(&self) -> i32 {
         self.num_attention_heads * self.attention_head_dim
     }
+
+    pub fn upscale_factor(&self) -> i32 {
+        self.upscale_factor.unwrap_or(4)
+    }
 }
 
-/// Flash decoder settings, stored as JSON in the checkpoint's `config` metadata.
+/// Flash decoder settings, stored as JSON in the checkpoint's `config` metadata. The 2x
+/// export stores only what differs from `FlashVSRConditionNet`'s defaults.
 #[derive(Debug, Clone, Deserialize)]
 pub struct FlashConfig {
+    #[serde(default = "defaults::condition_channels")]
     pub condition_channels: i32,
     pub condition_mode: String,
+    #[serde(default = "defaults::encoder_channels")]
     pub encoder_channels: [i32; 3],
+    #[serde(default = "defaults::mlp_ratio")]
     pub mlp_ratio: f64,
+    #[serde(default = "defaults::norm_eps")]
     pub norm_eps: f32,
+    #[serde(default = "defaults::rope_theta")]
     pub rope_theta: f32,
     pub spatial_attention: FlashSpatialAttention,
+    #[serde(default = "defaults::spatial_head_dim")]
     pub spatial_head_dim: i32,
     pub temporal_rope_policy: String,
     pub upscale_factor: i32,
@@ -59,7 +72,9 @@ pub struct FlashConfig {
 pub struct FlashSpatialAttention {
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(default = "defaults::boundary")]
     pub boundary: String,
+    #[serde(default = "defaults::interval")]
     pub interval: String,
     pub video_window_size: [i32; 2],
     pub start_condition_window_size: [i32; 2],
@@ -93,5 +108,32 @@ impl FlashConfig {
     /// SwiGLU width: `dim * mlp_ratio` rounded up to a multiple of 64.
     pub fn hidden_dim(&self, dim: i32) -> i32 {
         ((dim as f64 * self.mlp_ratio / 64.0).ceil() as i32) * 64
+    }
+}
+
+mod defaults {
+    pub fn condition_channels() -> i32 {
+        48
+    }
+    pub fn encoder_channels() -> [i32; 3] {
+        [64, 128, 128]
+    }
+    pub fn mlp_ratio() -> f64 {
+        8.0 / 3.0
+    }
+    pub fn norm_eps() -> f32 {
+        1e-5
+    }
+    pub fn rope_theta() -> f32 {
+        10_000.0
+    }
+    pub fn spatial_head_dim() -> i32 {
+        1024
+    }
+    pub fn boundary() -> String {
+        "truncated".into()
+    }
+    pub fn interval() -> String {
+        "half_open".into()
     }
 }
