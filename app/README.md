@@ -26,11 +26,12 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   opens.
 - **Models.** Two models, each about 10.2 GB from Hugging Face, pinned to one revision, in
   `~/Library/Application Support/app.unsquish/weights`:
-  - RelayVSR x4 ([kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR)) runs every task.
-    While it is missing the sidebar offers to download it.
-  - RelayVSR x2 ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) is
-    optional and downloaded from Settings. x2 tasks run on it when it is there, and otherwise
-    halve the x4 model's output.
+  - RelayVSR x4 ([kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR)) runs x4 tasks.
+  - RelayVSR x2 ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) runs x2
+    tasks. They never fall back to the x4 model.
+
+  While the model for the default scale, or for a queued task, is missing, the sidebar offers to
+  download it; Settings can download either.
 
   Nothing downloads until the user presses the button. A download checks free space first, can
   pause and resume, and checks each file's SHA-256 before using it. Tasks wait until their model

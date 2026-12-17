@@ -85,8 +85,8 @@ job.queued:
   en: "Queued · about %{time}"
   zh-Hant: "排隊中 · 約 %{time}"
 job.waitingModel:
-  en: "Waiting for the model"
-  zh-Hant: "等待模型下載"
+  en: "Waiting for the ×%{scale} model"
+  zh-Hant: "等待 ×%{scale} 模型下載"
 job.loading:
   en: "Loading the model…"
   zh-Hant: "載入模型中…"
@@ -145,11 +145,11 @@ menu.window:
   en: "Window"
   zh-Hant: "視窗"
 model.needTitle:
-  en: "Model required"
-  zh-Hant: "需要下載模型"
+  en: "×%{scale} model required"
+  zh-Hant: "需要下載 ×%{scale} 模型"
 model.needBody:
-  en: "Upscaling needs the RelayVSR model (%{size}). It downloads once from Hugging Face and stays on this Mac. You can add tasks meanwhile."
-  zh-Hant: "放大影片需要 RelayVSR 模型（%{size}），從 Hugging Face 下載一次後存在本機。任務可以先加入。"
+  en: "×%{scale} tasks need the RelayVSR ×%{scale} model (%{size}). It downloads once from Hugging Face and stays on this Mac. You can add tasks meanwhile."
+  zh-Hant: "×%{scale} 任務需要 RelayVSR ×%{scale} 模型（%{size}），從 Hugging Face 下載一次後存在本機。任務可以先加入。"
 model.downloadingTitle:
   en: "Downloading the model"
   zh-Hant: "正在下載模型"
@@ -199,17 +199,17 @@ model.errors.folder:
   en: "Cannot read the model folder: %{reason}"
   zh-Hant: "讀不到模型資料夾：%{reason}"
 models.description4:
-  en: "Every task can run on it; x2 tasks halve its output · Apache-2.0"
-  zh-Hant: "所有任務都能用；×2 任務會把輸出縮小一半 · Apache-2.0"
+  en: "Runs x4 tasks · Apache-2.0"
+  zh-Hant: "×4 任務使用 · Apache-2.0"
 models.description2:
-  en: "Trained for 2x, so x2 tasks run faster · Apache-2.0"
-  zh-Hant: "專為 ×2 訓練，×2 任務跑得更快 · Apache-2.0"
+  en: "Trained for 2x; runs x2 tasks · Apache-2.0"
+  zh-Hant: "專為 ×2 訓練，×2 任務使用 · Apache-2.0"
 models.why4:
-  en: "Needed before anything can be upscaled."
-  zh-Hant: "放大任何影片前都需要這個模型。"
+  en: "Needed before anything can be upscaled 4x."
+  zh-Hant: "放大 ×4 前需要這個模型。"
 models.why2:
-  en: "Optional. Without it, x2 tasks use the x4 model."
-  zh-Hant: "選用。沒有它時，×2 任務會改用 ×4 模型。"
+  en: "Needed before anything can be upscaled 2x."
+  zh-Hant: "放大 ×2 前需要這個模型。"
 models.installed:
   en: "Installed"
   zh-Hant: "已安裝"
@@ -259,11 +259,11 @@ models.confirmTitle:
   en: "Move %{name} to the Trash?"
   zh-Hant: "要把 %{name} 移到垃圾桶嗎？"
 models.confirmBody4:
-  en: "You will need to download %{size} again before upscaling."
-  zh-Hant: "之後放大影片前，需要重新下載 %{size}。"
+  en: "You will need to download %{size} again before upscaling 4x."
+  zh-Hant: "之後放大 ×4 前，需要重新下載 %{size}。"
 models.confirmBody2:
-  en: "x2 tasks will use the x4 model until you download it again."
-  zh-Hant: "重新下載前，×2 任務會改用 ×4 模型。"
+  en: "You will need to download %{size} again before upscaling 2x."
+  zh-Hant: "之後放大 ×2 前，需要重新下載 %{size}。"
 models.cancel:
   en: "Cancel"
   zh-Hant: "取消"

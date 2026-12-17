@@ -201,13 +201,13 @@ export async function freeBytes() {
   return Number(fields[3]) * 1024;
 }
 
-/** The 4x model, which every task can use: x2 tasks halve its output. */
+/** The 4x model, which x4 tasks run on. */
 export const x4 = createModel(4, "kopper/RelayVSR", "751954dc8adf34aa1d636a39fc548b9089703c85", [
   { name: "flash.safetensors", size: 127_759_784, sha256: "7b8b8c99275fd5c4501b0589cc7b4c4506456a5df83160ef4e207e147b30f714" },
   { name: "wan.safetensors", size: 10_066_399_024, sha256: "638acb6a27c17ba87b2e66a1770f17e61a99ad87cfff6fa3d3e05c2d57f2eb98" },
 ]);
 
-/** The native 2x model, optional: x2 tasks run on it when it is there. */
+/** The native 2x model, which x2 tasks run on. */
 export const x2 = createModel(2, "lightx2v/RelayVSR_X2", "bdaba6f33b6ec0b7f8a7d0c32c871e2539d1193b", [
   { name: "flash_x2.safetensors", size: 127_759_464, sha256: "b5bb0339acb5b52545911ea29a51b4c5b805776a779222b5a14591571f42e21c" },
   { name: "wan_x2.safetensors", size: 10_127_172_392, sha256: "12c0469ee5cdeb7adc180eb8704d074fa078f73332ee08827fc1ed932132cb4d" },
@@ -215,9 +215,7 @@ export const x2 = createModel(2, "lightx2v/RelayVSR_X2", "bdaba6f33b6ec0b7f8a7d0
 
 export const models = [x4, x2];
 
-/** The model a task of `scale` runs on, or null while neither it nor the 4x fallback is ready.
- * Mirrors how `relayvsr --scale 2` picks the native model when its files are there. */
-export function modelFor(scale: number): Model | null {
-  if (scale === 2 && x2.state().kind === "ready") return x2;
-  return x4.state().kind === "ready" ? x4 : null;
+/** The model a task of `scale` runs on: each scale has its own, as in `relayvsr --scale`. */
+export function modelOf(scale: number): Model {
+  return scale === 2 ? x2 : x4;
 }

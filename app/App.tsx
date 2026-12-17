@@ -5,7 +5,7 @@ import process from "process";
 import { Compare, fileUrl } from "./Compare";
 import { Settings } from "./Settings";
 import { Icon, Button, Segmented, Bar } from "./ui";
-import { x4, models, modelFor } from "./weights";
+import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
@@ -81,7 +81,9 @@ function status(job: Job, at: number) {
   const s = job.state;
   switch (s.kind) {
     case "queued":
-      return modelFor(job.options.scale) ? t("job.queued", { time: duration(remaining(job, at)) }) : t("job.waitingModel");
+      return modelOf(job.options.scale).state().kind === "ready"
+        ? t("job.queued", { time: duration(remaining(job, at)) })
+        : t("job.waitingModel", { scale: String(job.options.scale) });
     case "loading":
       return job.info.image ? t("job.upscalingImage", { time: duration(remaining(job, at)) }) : t("job.loading");
     case "running":
@@ -168,9 +170,9 @@ function gigabytes(bytes: number) {
   return `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
-/** Shown in the sidebar until the 4x model, which every task can run on, is on disk. */
-function ModelCard() {
-  const { state, totalBytes, download, pause } = x4;
+/** Shown in the sidebar while a model that new or queued tasks need is not on disk. */
+function ModelCard(props: { model: Model }) {
+  const { scale, state, totalBytes, download, pause } = props.model;
   const fraction = () => {
     const s = state();
     return "done" in s ? (100 * s.done) / totalBytes : 0;
@@ -185,7 +187,7 @@ function ModelCard() {
       case "paused":
         return t("model.pausedTitle");
       default:
-        return t("model.needTitle");
+        return t("model.needTitle", { scale: String(scale) });
     }
   };
   const line = () => {
@@ -196,7 +198,7 @@ function ModelCard() {
       case "missing":
         return s.done > 0
           ? t("model.partial", { done: gigabytes(s.done), total: gigabytes(totalBytes) })
-          : t("model.needBody", { size: gigabytes(totalBytes) });
+          : t("model.needBody", { scale: String(scale), size: gigabytes(totalBytes) });
       case "downloading": {
         const left = s.bytesPerSecond > 0 ? t("model.left", { time: duration((totalBytes - s.done) / s.bytesPerSecond) }) : "";
         return t("model.progress", { done: gigabytes(s.done), total: gigabytes(totalBytes), speed: (s.bytesPerSecond / 1e6).toFixed(0) }) + left;
@@ -226,13 +228,16 @@ function ModelCard() {
       {state().kind === "downloading" ? (
         <Button label={t("model.pause")} icon="pause" onPress={pause} />
       ) : state().kind === "missing" ? (
-        <Button testID="model-download" label={fraction() > 0 ? t("model.resume") : t("model.download", { size: gigabytes(totalBytes) })} icon="download" variant="primary" onPress={download} />
+        <Button testID={`model-download-x${scale}`} label={fraction() > 0 ? t("model.resume") : t("model.download", { size: gigabytes(totalBytes) })} icon="download" variant="primary" onPress={download} />
       ) : state().kind === "paused" || state().kind === "failed" ? (
         <Button label={state().kind === "failed" ? t("model.retry") : t("model.resume")} icon={state().kind === "failed" ? "retry" : "play"} variant="primary" onPress={download} />
       ) : null}
     </View>
   );
 }
+
+/** Scales new tasks take or queued tasks wait on. */
+const neededScales = computed(() => new Set<number>([defaults().scale, ...jobs().filter((j) => j.state.kind === "queued").map((j) => j.options.scale)]));
 
 function Sidebar() {
   const finished = () => jobs().filter((j) => j.state.kind === "done" || j.state.kind === "failed" || j.state.kind === "cancelled").length;
@@ -263,7 +268,9 @@ function Sidebar() {
           }
         </View>
       </Scroll>
-      {x4.state().kind !== "ready" ? <ModelCard /> : null}
+      {models
+        .filter((model) => model.state().kind !== "ready" && neededScales().has(model.scale))
+        .map((model) => <ModelCard model={model} />)}
       {() => (notice() ? (
         <View role="button" onPress={() => notice.set("")} class="mx-2 mb-2 flex-row items-start gap-2 rounded-lg bg-destructive-soft px-3 py-2">
           <Icon name="alert" size={14} color="destructive" />

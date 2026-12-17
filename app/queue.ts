@@ -3,7 +3,7 @@ import { Application } from "nsh/desktop";
 import process from "process";
 import fs from "fs/promises";
 import { t } from "nsh/i18n";
-import { weightsDir, models, modelFor, x4 } from "./weights";
+import { weightsDir, models, modelOf } from "./weights";
 
 export type Scale = 2 | 4;
 export type Encoder = "hevc-videotoolbox" | "h264-videotoolbox" | "x264";
@@ -111,7 +111,7 @@ const imageRates: Record<number, number> = { 4: 12, 2: 4.1 };
 
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {
-  const scale = (modelFor(job.options.scale) ?? x4).scale;
+  const scale = job.options.scale;
   return (job.info.image ? imageRates[scale] : job.info.frames * rates()[scale]) * megapixels(job.info);
 }
 
@@ -275,7 +275,7 @@ models.forEach((model) => model.onReady(pump));
 /** Start the next queued job whose model is there, when nothing runs. */
 function pump() {
   if (child) return;
-  const job = jobs().find((j) => j.state.kind === "queued" && modelFor(j.options.scale));
+  const job = jobs().find((j) => j.state.kind === "queued" && modelOf(j.options.scale).state().kind === "ready");
   if (job) start(job);
 }
 
@@ -286,7 +286,6 @@ async function start(job: Job) {
   const startedAt = Date.now();
   update(job.id, () => ({ state: { kind: "loading", startedAt } }));
   let failure = "";
-  let modelScale: number = modelFor(job.options.scale)?.scale ?? 4;
   const args = [
     job.input, job.output,
     "--scale", String(job.options.scale),
@@ -311,14 +310,11 @@ async function start(job: Job) {
       return;
     }
     switch (event.event) {
-      case "start":
-        modelScale = event.model_scale ?? modelScale;
-        break;
       case "progress": {
         const total = event.total ?? job.info.frames;
         const learned = event.seconds_per_frame / megapixels(job.info);
         // The first window includes Wan's warm-up; learn once the rate has settled.
-        if (event.done >= 32 && !job.info.image) rates.update((r) => ({ ...r, [modelScale]: learned }));
+        if (event.done >= 32 && !job.info.image) rates.update((r) => ({ ...r, [job.options.scale]: learned }));
         update(job.id, () => ({
           state: {
             kind: "running", startedAt, done: event.done, total,
