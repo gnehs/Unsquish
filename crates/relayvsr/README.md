@@ -74,7 +74,7 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 | `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, or `error` before a non-zero exit. |
 | `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
 
-The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 12 to 13 s against 53 s for the 4x model (alternating runs, alone on the GPU), and peaks at 14 GiB against 23 GiB. It is not closer to the source than the 4x model with a Lanczos downscale: with the demo downscaled to 480x270 and upscaled back, it is 32.6 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967).
+The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 10 to 11 s against 47 s for the 4x model (two alternating runs each, alone on the GPU, with int8 Wan), and peaks at 9.6 GiB against 18.9 GiB. It is not closer to the source than the 4x model with a Lanczos downscale: with the demo downscaled to 480x270 and upscaled back, it is 32.6 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967), the latter measured with bf16 Wan.
 
 The Wan noise comes from MLX's generator, so the output is not bit-identical to the PyTorch pipeline's, which draws it from PyTorch's; the two differ about as much as two PyTorch runs with different seeds.
 
@@ -92,10 +92,12 @@ Memory grows with the image's size rather than staying flat as a video's does:
 
 | Input | 2x model | 4x model |
 |---|---|---|
-| 960x540 | 1.3 s, 11 GiB GPU peak | 5.2 s, 14 GiB |
-| 1920x1080 | 5.1 s, 16 GiB process peak | 20 s, 34 GiB |
-| 2560x1440 | 9.2 s, 20 GiB | 39 s, 50 GiB |
-| 3840x2160 | 20 s, 33 GiB | too large for 64 GB |
+| 960x540 | 1.0 s, 8.9 GiB | 3.9 s, 13 GiB |
+| 1920x1080 | 4.1 s, 13 GiB | 17 s, 31 GiB |
+| 2560x1440 | 7.5 s, 17 GiB | 32 s, 50 GiB |
+| 3840x2160 | 17 s, 30 GiB | too large for 64 GB |
+
+Memory is the process's peak footprint, with Wan's projections in int8.
 
 Before loading the models, the command estimates the peak from a line through these runs and refuses an image that would need more than 80% of the Mac's memory. With `--progress json` the `error` event then carries `"code": "image_too_large"` with `needed_gb`, `installed_gb` and `fits_megapixels`.
 
