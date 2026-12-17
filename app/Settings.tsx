@@ -80,7 +80,7 @@ function General() {
         </View>
       </Group>
       <Group footer={t("settings.languageFooter")}>
-        <Row label={t("settings.language")} icon="globe" last>
+        <Row label={t("settings.language")} last>
           <Segmented id="language" size="md" options={languages()} value={language} onChange={setLanguage} />
         </Row>
       </Group>
@@ -173,10 +173,10 @@ function ModelSection(props: { model: Model }) {
     if (result.action === "remove") model.remove();
   };
   return (
-    <View class="gap-2">
-      <View class="rounded-xl border border-border bg-card p-4 gap-3.5">
+    <Group>
+      <View class="p-3.5 gap-3.5 border-b border-border">
         <View class="flex-row items-center gap-3">
-          <View class={`size-11 items-center justify-center rounded-xl ${model.scale === 4 ? "bg-primary" : "bg-accent"}`}>
+          <View class={`size-10 items-center justify-center rounded-[10px] ${model.scale === 4 ? "bg-primary" : "bg-accent"}`}>
             <Text class={`text-[15px] font-bold ${model.scale === 4 ? "text-primary-foreground" : "text-primary"}`}>{`×${model.scale}`}</Text>
           </View>
           <View class="flex-1 gap-0.5">
@@ -191,7 +191,7 @@ function ModelSection(props: { model: Model }) {
               <Bar value={(100 * done()) / totalBytes} tone={state().kind === "failed" ? "destructive" : "primary"} />
             )}
             <View class="flex-row items-center gap-2">
-              <Text class={`flex-1 text-[11px] ${state().kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+              <Text class={`flex-1 text-[11px] tabular-nums ${state().kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
                 {(() => {
                   const s = state();
                   if (s.kind === "failed") return s.message;
@@ -217,21 +217,19 @@ function ModelSection(props: { model: Model }) {
           </View>
         )}
       </View>
-      <Group>
-        <Row label={t("models.source")} detail={model.repositoryUrl.replace("https://", "")} />
-        {model.files.map((file) => (
-          <Row label={file.name} detail={`SHA-256 ${file.sha256.slice(0, 12)}…`}>
-            <Text class="text-xs text-muted-foreground">{gigabytes(file.size)}</Text>
-          </Row>
-        ))}
-        <Row label={t("models.verify")} detail={t("models.verifyDetail")} icon="shield">
-          <Button testID={`verify-${id}`} label={t("models.verifyAction")} disabled={state().kind !== "ready"} onPress={model.verify} />
+      <Row label={t("models.source")} detail={model.repositoryUrl.replace("https://", "")} />
+      {model.files.map((file) => (
+        <Row label={file.name} detail={`SHA-256 ${file.sha256.slice(0, 12)}…`}>
+          <Text class="text-xs tabular-nums text-muted-foreground">{gigabytes(file.size)}</Text>
         </Row>
-        <Row label={t("models.remove")} detail={t("models.removeDetail", { size: gigabytes(totalBytes) })} icon="trash" danger last>
-          <Button testID={`remove-${id}`} label={t("models.removeAction")} variant="destructive" disabled={done() === 0 || busy()} onPress={confirmRemove} />
-        </Row>
-      </Group>
-    </View>
+      ))}
+      <Row label={t("models.verify")} detail={t("models.verifyDetail")}>
+        <Button testID={`verify-${id}`} label={t("models.verifyAction")} disabled={state().kind !== "ready"} onPress={model.verify} />
+      </Row>
+      <Row label={t("models.remove")} detail={t("models.removeDetail", { size: gigabytes(totalBytes) })} last>
+        <Button testID={`remove-${id}`} label={t("models.removeAction")} variant="destructive" disabled={done() === 0 || busy()} onPress={confirmRemove} />
+      </Row>
+    </Group>
   );
 }
 

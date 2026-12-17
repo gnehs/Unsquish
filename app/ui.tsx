@@ -6,7 +6,6 @@ import minus from "./icons/minus.svg";
 import settings from "./icons/settings.svg";
 import x from "./icons/x.svg";
 import retry from "./icons/retry.svg";
-import trash from "./icons/trash.svg";
 import folder from "./icons/folder.svg";
 import external from "./icons/external.svg";
 import pause from "./icons/pause.svg";
@@ -18,12 +17,10 @@ import onion from "./icons/onion.svg";
 import download from "./icons/download.svg";
 import check from "./icons/check.svg";
 import alert from "./icons/alert.svg";
-import globe from "./icons/globe.svg";
 import sun from "./icons/sun.svg";
 import sliders from "./icons/sliders.svg";
 import model from "./icons/model.svg";
 import film from "./icons/film.svg";
-import shield from "./icons/shield.svg";
 import upload from "./icons/upload.svg";
 import clock from "./icons/clock.svg";
 import gauge from "./icons/gauge.svg";
@@ -34,8 +31,8 @@ import chevronRight from "./icons/chevron-right.svg";
 import chevrons from "./icons/chevrons.svg";
 
 export const icons = {
-  plus, minus, settings, x, retry, trash, folder, external, pause, play, fit, split, swipe, onion,
-  download, check, alert, globe, sun, sliders, model, film, shield, upload, clock, gauge, sparkles, image,
+  plus, minus, settings, x, retry, folder, external, pause, play, fit, split, swipe, onion,
+  download, check, alert, sun, sliders, model, film, upload, clock, gauge, sparkles, image,
   chevronLeft, chevronRight, chevrons,
 };
 export type IconName = keyof typeof icons;
@@ -192,14 +189,9 @@ export function Group(props: { title?: string; footer?: string; children: JSX.El
   );
 }
 
-export function Row(props: { label: string; detail?: string; icon?: IconName; danger?: boolean; last?: boolean; children?: JSX.Element }) {
+export function Row(props: { label: string; detail?: string; last?: boolean; children?: JSX.Element }) {
   return (
     <View class={`flex-row items-center gap-3 px-3.5 py-2.5 min-h-[44px] ${props.last ? "" : "border-b border-border"}`}>
-      {props.icon ? (
-        <View class={`size-6 items-center justify-center rounded-md ${props.danger ? "bg-destructive" : "bg-primary"}`}>
-          <Icon name={props.icon} size={14} color="primary-foreground" />
-        </View>
-      ) : null}
       <View class="flex-1 gap-0.5">
         <Text class="text-[13px] text-foreground">{props.label}</Text>
         {props.detail ? <Text class="text-[11px] text-muted-foreground">{props.detail}</Text> : null}

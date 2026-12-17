@@ -151,11 +151,11 @@ function JobRow(props: { job: () => Job }) {
       <View class="flex-row items-center gap-2.5">
         <Thumbnail job={job} />
         <View class="flex-1 gap-0.5">
-          <View class="flex-row items-center gap-1.5">
+          <View class={`flex-row items-center gap-1.5 ${kind() === "queued" ? "min-h-7" : ""}`}>
             <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
               {fileName(job().input)}
             </Text>
-            {kind() === "queued" ? (
+            {kind() === "queued" && isSelected() ? (
               <Segmented id={`scale-${job().id}`} options={scales} value={() => job().options.scale} onChange={(scale) => setOptions(job().id, { scale })} />
             ) : (
               <View class="rounded bg-chip px-1.5 py-px">
