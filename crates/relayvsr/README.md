@@ -13,39 +13,48 @@ A port of the RelayVSR inference code in `inference/` to Rust on [mlx-rs](https:
 | Flash decoder | Done; over the first three frames of a 624x360 window the output is within 52 to 54 dB PSNR of PyTorch bf16 |
 | Native 2x model ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) | Done; over the same 624x360 clip the Wan flow is within 9e-3 relative L2 (cosine 0.99996) and the Flash frames within 44 to 52 dB PSNR of PyTorch bf16, and the upscaled clip is 41.1 dB from the PyTorch MPS output |
 | Streaming driver, video I/O, command line | Done; a 960x540 clip upscaled by Rust is 41.4 dB from the PyTorch MPS output and 40.6 dB from CUDA, the same as PyTorch MPS against CUDA (40.6 dB) |
+| Int8 on the neural accelerators | Done, the default; the 4x video is 41.46 dB from the PyTorch MPS output against 41.58 dB in bf16 |
 
 Windowed attention in both models runs the fused Metal kernels from `kernels/metal`, which use the M5's neural accelerators through MetalPerformancePrimitives. They do not compile on M1 to M4.
 
+By default (`Precision::Int8` in `src/int8.rs`) Wan's per-token projections run as int8 matmuls: weights quantized per output channel at load, activations per token in a fused kernel, multiplied into int32 at twice the bf16 rate. Flash computes its attention scores from int8 Q and K, SageAttention style, with P and V in bf16. MLX's own quantized matmuls dequantize to bf16 before multiplying, so they would not be faster. `WanModel::load_with` and `FlashModel::load_with` take `Precision::Bf16` for the exact port; the parity figures above are for bf16, and the tests check both precisions.
+
 ## Speed
 
-One Wan keyframe at 540p (token grid 68x120) with a full four-frame cache, on an M5 Pro, median of the keyframes after the cache fills:
+On an M5 Pro. Rows marked "now" were measured at `c2d1890` with other programs on the GPU, so they may run up to about a quarter slower than on a quiet machine. The commit messages carry interleaved runs on a quiet GPU.
+
+One Wan keyframe at 540p (token grid 68x120) with a full four-frame cache, median of the keyframes after the cache fills:
 
 | Implementation | Seconds per keyframe |
 |---|---|
 | PyTorch 2.14.1 MPS, tiled SDPA | 10.3 |
 | Rust, tiled SDPA (the algorithm `inference/` uses) | 10.1 |
-| Rust, fused attention kernel | 6.8 to 7.1 (two runs) |
-| Rust, fused attention, RoPE and GELU kernels | 4.7 to 5.1 (four runs) |
+| Rust, fused attention kernel | 6.8 to 7.1 |
+| Rust, fused attention, RoPE and GELU kernels | 4.7 to 5.1 |
+| Rust now: also fused norms and residuals, int8 projections | 3.1 to 3.5 (two runs) |
 
-Of one 151 ms block, matrix multiplications take about 97 ms at 20 to 30 TFLOPS, near what MLX reaches on this GPU in bf16; the window kernel takes 24 ms, and the remaining elementwise work 28 ms. MLX's quantized matmuls dequantize to bf16 before multiplying, so int8 or 4-bit weights do not make these shapes faster. `examples/wan_profile.rs` prints this breakdown. Other programs were using the GPU during these runs, so expect a few percent of noise.
+On a quiet GPU one block takes 114 ms in bf16 and 86 ms with int8 projections. In bf16, matrix multiplications are about 72% of a block, the window kernel about 24 ms. `examples/wan_profile.rs` prints this breakdown for both precisions.
 
 One Flash frame at 540p (token grid 136x240), median of the frames of one window after the first:
 
 | Implementation | Seconds per frame |
 |---|---|
 | PyTorch 2.14.1 MPS, tiled SDPA | 1.52 |
-| Rust, fused kernel | 0.39 to 0.40 (two runs) |
+| Rust, fused attention kernel | 0.39 to 0.40 |
+| Rust now: also fused RoPE, SwiGLU and bicubic kernels, int8 attention scores | 0.26 to 0.29 (two runs) |
 
-Priming one keyframe for Flash takes about 0.2 s in Rust.
+The local attention kernel is about two thirds of a Flash frame. Priming one keyframe for Flash takes about 0.2 s.
 
 The whole pipeline on the 80-frame 960x540 clip `inference/clips/demo_540p_5s.mp4`:
 
 | Implementation | Total | Peak GPU memory |
 |---|---|---|
 | PyTorch 2.14.1 MPS | 240 s | 27.3 GiB |
-| Rust | 76.9 s | 22.9 GiB |
+| Rust, first full port | 76.9 s | 22.9 GiB |
+| Rust now, 4x model | 50 s (two runs) | 18.9 GiB |
+| Rust now, native 2x model | 11 to 14 s (two runs) | 9.5 GiB |
 
-A short clip pays for more keyframes per frame: 80 frames need 7 Wan keyframes. A long video needs one per 15 frames, so expect about 0.75 s per 540p frame (an estimate from the per-keyframe and per-frame times above, not measured).
+A short clip pays for more keyframes per frame: 80 frames need 7 Wan keyframes. A long video needs one per 15 frames, so expect about 0.5 s per 540p frame on the 4x model (an estimate from the per-keyframe and per-frame times above, not measured).
 
 ```bash
 cargo run -p relayvsr --release --example wan_bench -- 540 960 8
@@ -54,6 +63,8 @@ cargo run -p relayvsr --release --example wan_bench -- 540 960 8
 ```bash
 cargo run -p relayvsr --release --example flash_bench -- 540 960 16
 ```
+
+`examples/pipeline_bench.rs` times the whole `Upscaler` on synthetic frames without ffmpeg, for either model, and `examples/flash_profile.rs` breaks a Flash frame into its parts.
 
 ## Upscaling a video
 
