@@ -8,7 +8,18 @@ version=${1:-$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$root/app/nsh.json")}
 out="$root/target/package"
 app="$out/Unsquish.app"
 
-cargo build --release --locked -p relayvsr --bin relayvsr --manifest-path "$root/Cargo.toml"
+# mlx-sys installs MLX's kernels (mlx.metallib) outside the target directory and names the folder
+# in its CMake cache; cargo's messages say where that cache is.
+mlx_out=$(cargo build --release --locked -p relayvsr --bin relayvsr --manifest-path "$root/Cargo.toml" \
+  --message-format=json | python3 -c '
+import json, sys
+for m in map(json.loads, sys.stdin):
+    if m.get("reason") == "compiler-message":
+        print(m["message"]["rendered"], end="", file=sys.stderr)
+    if m.get("reason") == "build-script-executed" and "#mlx-sys@" in m["package_id"]:
+        print(m["out_dir"])')
+metallib="$(sed -n 's/^MLX_METAL_PATH:[A-Z]*=//p' "$mlx_out/build/CMakeCache.txt")/mlx.metallib"
+[ -f "$metallib" ] || { echo "mlx.metallib not found: $metallib" >&2; exit 1; }
 
 rm -rf "$out" && mkdir -p "$out"
 (cd "$root/app" && nsh package --target macos --app-version "$version" -o "$out")
@@ -16,10 +27,8 @@ rm -rf "$out" && mkdir -p "$out"
 # The app finds relayvsr here when it is in Applications. Add it before signing: the signature
 # seals everything in the bundle.
 cp "$root/target/release/relayvsr" "$app/Contents/MacOS/relayvsr"
-# MLX's kernels. The binary names where mlx-sys installed them on this machine, which a user's
-# Mac does not have; relayvsr loads them from Contents/Resources when it finds them there.
-metallib=$(strings -a "$root/target/release/relayvsr" | grep -m1 '/mlx\.metallib$')
-[ -f "$metallib" ] || { echo "mlx.metallib not found: $metallib" >&2; exit 1; }
+# The binary names where mlx-sys installed MLX's kernels on this machine, which a user's Mac
+# does not have; relayvsr loads them from Contents/Resources when it finds them there.
 cp "$metallib" "$app/Contents/Resources/mlx.metallib"
 codesign --force --sign - "$app/Contents/MacOS/relayvsr"
 codesign --force --sign - "$app"
