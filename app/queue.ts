@@ -73,7 +73,7 @@ const previewRoot = `${process.cacheDir}/previews`;
 
 /** Seconds per output frame per input megapixel on each model, from the 540p demo: 1.17 s
  * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one. */
-const defaultRates: Record<number, number> = { 4: 2.24, 2: 0.56 };
+const defaultRates: Record<number, number> = { 4: 1.3, 2: 0.3 };
 /** Seconds to start the process and load both models. */
 const startupSeconds = 12;
 
@@ -107,7 +107,7 @@ function megapixels(info: VideoInfo) {
 }
 
 /** Seconds per input megapixel for one image on each model, from 1920x1080 and 2560x1440 runs. */
-const imageRates: Record<number, number> = { 4: 12, 2: 4.1 };
+const imageRates: Record<number, number> = { 4: 10, 2: 2.5 };
 
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {

@@ -195,13 +195,14 @@ impl Previews {
     }
 }
 
-/// Peak memory footprint of upscaling one image, in GiB: a line through runs at 1920x1080 and
-/// 2560x1440 on an M5 Pro (20.4 and 27.4 GiB on the 2x model, 34.1 and 49.4 GiB on the 4x).
+/// Peak memory footprint of upscaling one image, in GiB: lines through runs on an M5 Pro (2x model:
+/// 16.0, 20.2 and 32.9 GiB at 1920x1080, 2560x1440 and 3840x2160; 4x: 34.3 and 49.6 GiB at the
+/// first two).
 fn image_footprint_gib(scale: usize, width: usize, height: usize) -> f64 {
     let megapixels = (width * height) as f64 / 1e6;
     match scale {
-        2 => 11.0 + 4.5 * megapixels,
-        _ => 14.6 + 9.4 * megapixels,
+        2 => 10.4 + 2.7 * megapixels,
+        _ => 14.7 + 9.4 * megapixels,
     }
 }
 

@@ -108,8 +108,9 @@ impl<'a> Upscaler<'a> {
             return Err(Error::Video("frame size does not match the stream".into()));
         }
         let shape = [1, self.height as i32, self.width as i32, 3];
-        let pixels = Array::from_slice(&rgb, &shape).as_dtype(self.flash.dtype())?;
-        let pixels = pixels.divide(Array::from_f32(127.5))?.subtract(Array::from_f32(1.0))?;
+        // The f32 constants would promote a bf16 frame to f32, so cast after scaling.
+        let pixels = Array::from_slice(&rgb, &shape).as_dtype(Dtype::Float32)?;
+        let pixels = pixels.divide(Array::from_f32(127.5))?.subtract(Array::from_f32(1.0))?.as_dtype(self.flash.dtype())?;
         Ok(Frame { index, rgb, pixels: pad_replicate(&pixels, self.pad_stride())? })
     }
 
