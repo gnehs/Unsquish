@@ -7,6 +7,17 @@ use mlx_rs::{ops, Array, Dtype};
 
 use crate::error::{Error, Result};
 
+/// Whether the models run their heavy matmuls in int8 on the neural accelerators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precision {
+    /// The checkpoint's weights in the model dtype, as PyTorch runs them.
+    Bf16,
+    /// Wan's per-token projections as [`Int8Linear`] (about 25% faster blocks, 4 GiB less
+    /// memory) and Flash's attention scores from int8 Q and K (see [`attention_qk`]). The
+    /// video stays as close to PyTorch's as the bf16 path's, 41.45 against 41.52 dB.
+    Int8,
+}
+
 const QUANTIZE_THREADS: i32 = 256;
 const TILE: i32 = 128;
 const SIMDGROUPS: i32 = 8;
@@ -153,4 +164,91 @@ impl Int8Linear {
         *out_shape.last_mut().unwrap() = n;
         Ok(out.remove(0).reshape(&out_shape)?)
     }
+}
+
+/// Symmetric int8 of each `D`-row of `x`, one thread per row: the values and float32
+/// scales. With `CENTRE`, `mean[group * D + d]` is subtracted first and the given
+/// `scale[group]` used, where a row's group is `row / TOKENS`; otherwise each row gets its
+/// own scale.
+const QUANTIZE_HEADS: &str = r#"
+    const uint row = thread_position_in_grid.x;
+    if (row >= ROWS) return;
+    const uint group = row / TOKENS;
+    const device metal::vec<T, 4>* xr = (const device metal::vec<T, 4>*)(x + row * D);
+    float s;
+    if (CENTRE) {
+        s = scale_in[group];
+    } else {
+        float peak = 0.0f;
+        for (int i = 0; i < D / 4; i++) {
+            const float4 v = metal::abs(float4(xr[i]));
+            peak = metal::max(peak, metal::max(metal::max(v.x, v.y), metal::max(v.z, v.w)));
+        }
+        s = metal::max(peak / 127.0f, 1e-12f);
+        scale[row] = s;
+    }
+    device metal::vec<int8_t, 4>* qr = (device metal::vec<int8_t, 4>*)(q + row * D);
+    for (int i = 0; i < D / 4; i++) {
+        float4 v = float4(xr[i]);
+        if (CENTRE) v -= ((const device float4*)(mean + group * D))[i];
+        qr[i] = metal::vec<int8_t, 4>(metal::clamp(metal::rint(v / s), -127.0f, 127.0f));
+    }
+"#;
+
+/// Size-16 placeholder for the attention kernels' scale inputs when the scores are not
+/// int8: MLX passes inputs of a few elements in the constant address space, and the kernels
+/// declare their scales as device pointers.
+pub fn unused_scales() -> Result<Array> {
+    Ok(ops::zeros::<f32>(&[16])?)
+}
+
+fn quantize_heads(x: &Array, centre: Option<(&Array, &Array)>) -> Result<(Array, Array)> {
+    let &[_, _, tokens, dim] = x.shape() else {
+        return Err(Error::Shape("int8 attention inputs must be [B, heads, tokens, D]".into()));
+    };
+    let rows = x.size() as i32 / dim;
+    let (mean, scale_in) = match centre {
+        Some((mean, scale)) => (mean.clone(), scale.clone()),
+        None => (unused_scales()?, unused_scales()?),
+    };
+    let kernel = kernel("quantize_heads_int8", &["x", "mean", "scale_in"], &["q", "scale"], QUANTIZE_HEADS, "")?;
+    let args = [
+        ("T", TemplateArg::Dtype(x.dtype())),
+        ("D", TemplateArg::Int(dim)),
+        ("ROWS", TemplateArg::Int(rows)),
+        ("TOKENS", TemplateArg::Int(tokens)),
+        ("CENTRE", TemplateArg::Bool(centre.is_some())),
+    ];
+    let options = MetalKernelApplyOptions {
+        template_args: args.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        ..Default::default()
+    };
+    let outputs = [
+        MetalKernelOutput { shape: x.shape().to_vec(), dtype: Dtype::Int8 },
+        MetalKernelOutput { shape: vec![if centre.is_some() { 1 } else { rows }], dtype: Dtype::Float32 },
+    ];
+    let group = 256;
+    let grid = ((rows + group - 1) / group * group, 1, 1);
+    // SAFETY: each thread reads and writes only its own row, and its group's mean and scale
+    // lie inside the [B, heads, 1, D] and [B, heads] arrays `attention_qk` passes.
+    let mut out = unsafe { kernel.apply(&[x, &mean, &scale_in], &outputs, grid, (group, 1, 1), options)? };
+    let scale = out.pop().unwrap();
+    Ok((out.pop().unwrap(), scale))
+}
+
+/// The q, k, q_scale and k_scale inputs of Flash's attention kernel with int8 scores, for
+/// `query` `[B, HQ, N, D]` and `key` `[B, HKV, T, D]`, SageAttention-style: Q quantized
+/// per token, K centred over its tokens per head (a constant shift of each query's scores,
+/// which softmax ignores) and quantized with one scale per head, `k_scale` `[B, HKV]`.
+pub fn attention_qk(query: &Array, key: &Array) -> Result<[Array; 4]> {
+    let b = key.shape()[0];
+    // |k - mean| peaks at max - mean or mean - min, so one pass over K finds the head's scale.
+    let mean = key.mean_axes(&[2], true)?.as_dtype(Dtype::Float32)?;
+    let high = key.max_axes(&[2], true)?.as_dtype(Dtype::Float32)?.subtract(&mean)?;
+    let low = mean.subtract(key.min_axes(&[2], true)?.as_dtype(Dtype::Float32)?)?;
+    let peak = ops::maximum(&high, &low)?.max_axes(&[-1], false)?.reshape(&[b, -1])?;
+    let k_scale = ops::maximum(&peak.divide(Array::from_f32(127.0))?, Array::from_f32(1e-12))?;
+    let (k, _) = quantize_heads(key, Some((&mean, &k_scale)))?;
+    let (q, q_scale) = quantize_heads(query, None)?;
+    Ok([q, k, q_scale, k_scale])
 }

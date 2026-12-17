@@ -23,6 +23,8 @@ from test_spatial_attention import dense_reference  # noqa: E402
 # Max abs error on O(1) outputs. fp32 is loose because the neural accelerator
 # matmuls round fp32 operands to about 10 mantissa bits (see la_mma).
 DTYPES = ((mx.float32, 5e-3), (mx.bfloat16, 2e-2))
+# int8 Q/K scores (SageAttention style) on unit-variance inputs; P and V in bf16.
+QK8_ATOL = 6e-2
 
 WAN_EXTRA = [
     # frames, height, width, wh, ww, temporal, key_frames, q_offset, k_offset
@@ -71,6 +73,13 @@ def test_wan_matches_dense_mask():
             )
             err = _err(got, expected)
             assert err < atol, (case, dtype, tile, err)
+        got = wan_spatial_attention(
+            _mx(q, mx.bfloat16), _mx(k, mx.bfloat16), _mx(v, mx.bfloat16),
+            height=h, width=w, window=(wh, ww), temporal_window=tw, frames=frames,
+            key_frames=kf, query_frame_offset=qo, key_frame_offset=ko, qk8=True,
+        )
+        err = _err(got, expected)
+        assert err < QK8_ATOL, (case, "qk8", err)
 
 
 def test_flash_matches_dense_mask():
@@ -105,6 +114,12 @@ def test_flash_matches_dense_mask():
             )
             err = _err(got, expected)
             assert err < atol, (case[:6], dtype, tile, err)
+        got = flash_local_attention(
+            _mx(q, mx.bfloat16), _mx(k, mx.bfloat16), _mx(v, mx.bfloat16),
+            kv_plane_mask=mx_mask, qk8=True, **kwargs,
+        )
+        err = _err(got, expected)
+        assert err < QK8_ATOL, (case[:6], "qk8", err)
 
 
 if __name__ == "__main__":

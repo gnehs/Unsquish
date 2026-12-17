@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use mlx_rs::{Array, Dtype};
 use relayvsr::checkpoint::Checkpoint;
-use relayvsr::wan::model::{euler_step, Precision, WanModel};
+use relayvsr::int8::Precision;
+use relayvsr::wan::model::{euler_step, WanModel};
 
 fn inference_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../inference")

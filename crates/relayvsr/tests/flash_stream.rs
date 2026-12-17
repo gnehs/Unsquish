@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use mlx_rs::{Array, Dtype};
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::model::FlashModel;
+use relayvsr::int8::Precision;
 
 fn inference_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../inference")
@@ -49,18 +50,30 @@ fn psnr(actual: &Array, expected: &Array) -> f32 {
 #[test]
 #[ignore = "needs inference/weights and inference/fixtures"]
 fn window_matches_pytorch() {
-    window_matches("");
+    window_matches("", Precision::Bf16);
 }
 
 #[test]
 #[ignore = "needs inference/weights and inference/fixtures"]
 fn window_matches_pytorch_x2() {
-    window_matches("_x2");
+    window_matches("_x2", Precision::Bf16);
 }
 
-fn window_matches(scale: &str) {
+#[test]
+#[ignore = "needs inference/weights and inference/fixtures"]
+fn int8_window_matches_pytorch() {
+    window_matches("", Precision::Int8);
+}
+
+#[test]
+#[ignore = "needs inference/weights and inference/fixtures"]
+fn int8_window_matches_pytorch_x2() {
+    window_matches("_x2", Precision::Int8);
+}
+
+fn window_matches(scale: &str, precision: Precision) {
     let mut ckpt = Checkpoint::open(inference_dir().join(format!("weights/flash{scale}.safetensors"))).unwrap();
-    let model = FlashModel::load(&mut ckpt, Dtype::Bfloat16).unwrap();
+    let model = FlashModel::load_with(&mut ckpt, Dtype::Bfloat16, precision).unwrap();
     assert!(ckpt.remaining().is_empty(), "unused tensors: {:?}", ckpt.remaining());
 
     let endpoints: Vec<_> = (0..2)

@@ -7,6 +7,7 @@ use mlx_rs::fast::{
 use mlx_rs::Array;
 
 use crate::error::{Error, Result};
+use crate::int8::unused_scales;
 use crate::kernels::{HEADER, WAN_SPATIAL_ATTENTION};
 
 
@@ -43,7 +44,7 @@ impl WindowPlan {
             .ok_or_else(|| Error::Shape("every query frame needs its key frame".into()))?;
         let kernel = MetalKernel::new(
             "wan_spatial_attention",
-            &["q", "k", "v"],
+            &["q", "k", "v", "q_scale", "k_scale"],
             &["out"],
             WAN_SPATIAL_ATTENTION,
             MetalKernelOptions { header: HEADER.into(), ensure_row_contiguous: true, ..Default::default() },
@@ -89,6 +90,9 @@ impl WindowPlan {
             ("HEADS".to_owned(), TemplateArg::Int(heads)),
         ];
         template_args.extend_from_slice(&self.template_args[2..]);
+        // int8 scores would save about 5 ms of the kernel's 25, but quantizing the four
+        // frames of keys every block costs as much.
+        template_args.push(("QK8".to_owned(), TemplateArg::Bool(false)));
         let ((tqh, tqw), (sgx, sgy)) = (TILE, SIMDGROUPS);
         let launch = (
             (s.width.div_ceil(tqw * sgx) * 32 * sgx * sgy) as i32,
@@ -97,10 +101,11 @@ impl WindowPlan {
         );
         let output = MetalKernelOutput { shape: query.shape().to_vec(), dtype: query.dtype() };
         let options = MetalKernelApplyOptions { template_args, ..Default::default() };
+        let unused = unused_scales()?;
         // SAFETY: the shapes and dtypes above match the template arguments, and with them the
         // kernel reads only inside q/k/v and writes every element of `out` exactly once.
         let mut outputs = unsafe {
-            self.kernel.apply(&[query, key, value], &[output], launch, ((32 * sgx * sgy) as i32, 1, 1), options)?
+            self.kernel.apply(&[query, key, value, &unused, &unused], &[output], launch, ((32 * sgx * sgy) as i32, 1, 1), options)?
         };
         Ok(outputs.remove(0))
     }

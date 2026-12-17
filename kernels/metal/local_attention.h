@@ -50,27 +50,70 @@ inline void la_mma(thread float* c, thread const TA* a, thread const TB* b) {
   }
 }
 
+// c[16] (16x32, int32) += a[16] (16x32 int8) * b[32] (32x32 int8, transposed).
+// Each lane's a is its bf16-layout q fragments f = 2c and 2c + 1 back to back; b
+// element g*16 + r*4 + j is key coord.y + 8r, column g*16 + coord.x + j.
+inline void la_mma_i8(thread int* c, thread const int8_t* a, thread const int8_t* b) {
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(
+      16, 32, 32, false, true, true,
+      mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
+  auto ca = op.template get_left_input_cooperative_tensor<int8_t, int8_t, int>();
+  auto cb = op.template get_right_input_cooperative_tensor<int8_t, int8_t, int>();
+  auto cc = op.template get_destination_cooperative_tensor<
+      metal::remove_addrspace_t<decltype(ca)>,
+      metal::remove_addrspace_t<decltype(cb)>,
+      int>();
+#pragma clang loop unroll(full)
+  for (short i = 0; i < 16; i++) {
+    ca[i] = a[i];
+    cc[i] = c[i];
+  }
+#pragma clang loop unroll(full)
+  for (short i = 0; i < 32; i++) {
+    cb[i] = b[i];
+  }
+  op.run(ca, cb, cc);
+#pragma clang loop unroll(full)
+  for (short i = 0; i < 16; i++) {
+    c[i] = cc[i];
+  }
+}
+
 // Online-softmax state of one simdgroup's 16 queries. Element layout of q and
 // o: fragment f (head-dim columns f*16 .. f*16+15), row i (query row + 8*i),
 // column j  ->  index f*8 + i*4 + j.
-template <typename T, int D>
+//
+// QK is T, or int8_t for SageAttention-style scores: Q quantized per token, K
+// centred per head (which shifts each query's scores by a constant) and quantized
+// with one scale per head, the int8 products accumulated in int32 at twice the bf16
+// rate and scaled by q_scale * k_scale. P and V stay in T.
+template <typename T, typename QK, int D>
 struct LocalAttention {
   constant static constexpr int F = D / 16;
-  T q[D / 2];
+  constant static constexpr bool INT8 = metal::is_same_v<QK, int8_t>;
+  QK q[D / 2];
+  float q_scale[2];
   float o[D / 2];
   float m[2];
   float l[2];
   short2 coord;
 
   // Query tile rows that are outside the image load zeros and are never stored.
-  void load_q(const device T* q_rows[2]) thread {
+  // q_scales points at each query row's scale, k_scale is the head's (both ignored
+  // unless INT8).
+  void load_q(const device QK* q_rows[2], const device float* q_scales[2], float k_scale) thread {
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++) {
+      q_scale[i] = INT8 && q_rows[i] != nullptr ? *q_scales[i] * k_scale : 1.0f;
+    }
 #pragma clang loop unroll(full)
     for (short f = 0; f < F; f++) {
 #pragma clang loop unroll(full)
       for (short i = 0; i < 2; i++) {
-        const vec<T, 4> v = q_rows[i] == nullptr
-            ? vec<T, 4>(0)
-            : *(const device vec<T, 4>*)(q_rows[i] + f * 16 + coord.x);
+        const vec<QK, 4> v = q_rows[i] == nullptr
+            ? vec<QK, 4>(0)
+            : *(const device vec<QK, 4>*)(q_rows[i] + f * 16 + coord.x);
 #pragma clang loop unroll(full)
         for (short j = 0; j < 4; j++) {
           q[f * 8 + i * 4 + j] = v[j];
@@ -89,7 +132,7 @@ struct LocalAttention {
   // Query row i sees key (ky, kx) iff ky - top[i] in [0, wh) and kx - left[i]
   // in [0, ww). k_plane / v_plane point at token (0, 0) of the plane at this head.
   void attend(
-      const device T* k_plane,
+      const device QK* k_plane,
       const device T* v_plane,
       int token_stride,
       int width,
@@ -111,7 +154,7 @@ struct LocalAttention {
     const short load_key[4] = {
         short(coord.y), short(coord.y + 8), short(coord.y + 16), short(coord.y + 24)};
     for (int base = 0; base < n; base += 32) {
-      const device T* k_rows[4];
+      const device QK* k_rows[4];
       const device T* v_rows[4];
 #pragma clang loop unroll(full)
       for (short r = 0; r < 4; r++) {
@@ -123,22 +166,51 @@ struct LocalAttention {
       }
 
       float s[16];
+      if constexpr (INT8) {
+        int si[16];
 #pragma clang loop unroll(full)
-      for (short k = 0; k < 16; k++) {
-        s[k] = 0.0f;
-      }
-#pragma clang loop unroll(full)
-      for (short f = 0; f < F; f++) {
-        T kb[16];
-#pragma clang loop unroll(full)
-        for (short r = 0; r < 4; r++) {
-          const vec<T, 4> v = *(const device vec<T, 4>*)(k_rows[r] + f * 16);
-#pragma clang loop unroll(full)
-          for (short j = 0; j < 4; j++) {
-            kb[r * 4 + j] = v[j];
-          }
+        for (short k = 0; k < 16; k++) {
+          si[k] = 0;
         }
-        la_mma<T, T, true>(s, q + f * 8, kb);
+#pragma clang loop unroll(full)
+        for (short c = 0; c < D / 32; c++) {
+          int8_t kb[32];
+#pragma clang loop unroll(full)
+          for (short g = 0; g < 2; g++) {
+#pragma clang loop unroll(full)
+            for (short r = 0; r < 4; r++) {
+              const vec<int8_t, 4> v =
+                  *(const device vec<int8_t, 4>*)(k_rows[r] + c * 32 + g * 16);
+#pragma clang loop unroll(full)
+              for (short j = 0; j < 4; j++) {
+                kb[g * 16 + r * 4 + j] = v[j];
+              }
+            }
+          }
+          la_mma_i8(si, q + c * 16, kb);
+        }
+#pragma clang loop unroll(full)
+        for (short k = 0; k < 16; k++) {
+          s[k] = float(si[k]);
+        }
+      } else {
+#pragma clang loop unroll(full)
+        for (short k = 0; k < 16; k++) {
+          s[k] = 0.0f;
+        }
+#pragma clang loop unroll(full)
+        for (short f = 0; f < F; f++) {
+          T kb[16];
+#pragma clang loop unroll(full)
+          for (short r = 0; r < 4; r++) {
+            const vec<T, 4> v = *(const device vec<T, 4>*)(k_rows[r] + f * 16);
+#pragma clang loop unroll(full)
+            for (short j = 0; j < 4; j++) {
+              kb[r * 4 + j] = v[j];
+            }
+          }
+          la_mma<T, T, true>(s, q + f * 8, kb);
+        }
       }
 
       // Mask and fold this block into the running max and sum.
@@ -156,7 +228,7 @@ struct LocalAttention {
             const bool allowed = p < n && uint(ky - top[i]) < uint(wh) &&
                 uint(kx - left[i]) < uint(ww);
             const short e = h * 8 + i * 4 + j;
-            s[e] = allowed ? s[e] * scale_log2 : -INFINITY;
+            s[e] = allowed ? s[e] * (scale_log2 * q_scale[i]) : -INFINITY;
             block_max[i] = max(block_max[i], s[e]);
           }
         }

@@ -6,8 +6,8 @@ use std::time::Instant;
 use mlx_rs::{fast, ops, random, Array, Dtype};
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::wan::block::{StreamingRope, WanBlock};
+use relayvsr::int8::Precision;
 use relayvsr::wan::cache::SelfAttentionCache;
-use relayvsr::wan::model::Precision;
 use relayvsr::wan::rope::{apply_rotary, streaming_positions, RopeTables};
 use relayvsr::wan::window_attention::{SpatialSpec, WindowPlan};
 

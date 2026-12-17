@@ -5,6 +5,7 @@ use mlx_rs::fast::{MetalKernel, MetalKernelApplyOptions, MetalKernelOptions, Met
 use mlx_rs::Array;
 
 use crate::error::{Error, Result};
+use crate::int8::{attention_qk, unused_scales, Precision};
 use crate::kernels::{FLASH_LOCAL_ATTENTION, HEADER};
 
 /// Queries per simdgroup, rows x columns, from the kernel's tile sweep at 540p.
@@ -12,18 +13,20 @@ const TILE: (usize, usize) = (4, 4);
 
 pub struct LocalAttention {
     kernel: MetalKernel,
+    qk8: bool,
 }
 
 impl LocalAttention {
-    pub fn new() -> Result<Self> {
+    /// At [`Precision::Int8`] the scores come from int8 Q and K, see [`attention_qk`].
+    pub fn new(precision: Precision) -> Result<Self> {
         let kernel = MetalKernel::new(
             "flash_local_attention",
-            &["q", "k", "v", "windows", "plane_mask"],
+            &["q", "k", "v", "windows", "plane_mask", "q_scale", "k_scale"],
             &["out"],
             FLASH_LOCAL_ATTENTION,
             MetalKernelOptions { header: HEADER.into(), ensure_row_contiguous: true, ..Default::default() },
         )?;
-        Ok(Self { kernel })
+        Ok(Self { kernel, qk8: precision == Precision::Int8 })
     }
 
     /// `query` `[B, HQ, H*W, D]`, `key`/`value` `[B, HKV, planes*H*W, D]` with one
@@ -67,6 +70,7 @@ impl LocalAttention {
             int("TWIN", 1),
             int("TQH", TILE.0 as i32),
             int("TQW", TILE.1 as i32),
+            ("QK8".to_owned(), TemplateArg::Bool(self.qk8)),
         ];
         let groups = hq / hkv;
         let launch = (
@@ -76,11 +80,17 @@ impl LocalAttention {
         );
         let output = MetalKernelOutput { shape: query.shape().to_vec(), dtype: query.dtype() };
         let options = MetalKernelApplyOptions { template_args, ..Default::default() };
+        let [q, k, q_scale, k_scale] = if self.qk8 {
+            attention_qk(query, key)?
+        } else {
+            let unused = unused_scales()?;
+            [query.clone(), key.clone(), unused.clone(), unused]
+        };
         // SAFETY: the shapes and dtypes above match the template arguments, and with them the
         // kernel reads only inside its inputs and writes every element of `out` exactly once.
         let mut outputs = unsafe {
             self.kernel.apply(
-                &[query, key, value, &windows, &plane_mask],
+                &[&q, &k, value, &windows, &plane_mask, &q_scale, &k_scale],
                 &[output],
                 launch,
                 (32 * groups, 1, 1),

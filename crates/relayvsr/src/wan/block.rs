@@ -8,10 +8,10 @@ use mlx_rs::{fast, Array, Dtype};
 use crate::checkpoint::Checkpoint;
 use crate::config::WanConfig;
 use crate::error::Result;
+use crate::int8::Precision;
 use crate::kernels::gated_residual;
 use crate::nn::{gelu_tanh, Fp32LayerNorm, Linear, RmsNorm};
 use crate::wan::cache::SelfAttentionCache;
-use crate::wan::model::Precision;
 use crate::wan::rope::apply_rotary;
 use crate::wan::window_attention::WindowPlan;
 

@@ -8,6 +8,7 @@ use mlx_rs::{Array, Dtype};
 use crate::checkpoint::Checkpoint;
 use crate::config::WanConfig;
 use crate::error::{Error, Result};
+use crate::int8::Precision;
 use crate::nn::{Conv2d, Fp32LayerNorm, Linear};
 use crate::wan::block::{StreamingRope, WanBlock};
 use crate::wan::cache::SelfAttentionCache;
@@ -15,16 +16,6 @@ use crate::wan::embedding::{ConditionEmbedder, Conditioning};
 use crate::wan::lq_proj::LqProjection;
 use crate::wan::rope::{streaming_positions, RopeTables};
 use crate::wan::window_attention::{SpatialSpec, WindowPlan};
-
-/// How the transformer blocks run their per-token projections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Precision {
-    /// The checkpoint's bfloat16 weights, as PyTorch runs them.
-    Bf16,
-    /// [`Int8Linear`](crate::int8::Int8Linear): about 25% faster blocks and 4 GiB less
-    /// memory. The output stays as close to PyTorch's as the bfloat16 path's.
-    Int8,
-}
 
 pub struct WanModel {
     config: WanConfig,

@@ -7,6 +7,7 @@ use mlx_rs::{ops, Array, Dtype};
 use crate::checkpoint::Checkpoint;
 use crate::config::{FlashConfig, FlashVariant};
 use crate::error::{Error, Result};
+use crate::int8::Precision;
 use crate::flash::attention::LocalAttention;
 use crate::flash::rope::{PlaneRope, HEAD_DIM};
 use crate::nn::{Conv2d, Linear, RmsNorm};
@@ -117,6 +118,10 @@ pub struct FlashStream {
 
 impl FlashModel {
     pub fn load(ckpt: &mut Checkpoint, dtype: Dtype) -> Result<Self> {
+        Self::load_with(ckpt, dtype, Precision::Int8)
+    }
+
+    pub fn load_with(ckpt: &mut Checkpoint, dtype: Dtype, precision: Precision) -> Result<Self> {
         let config = ckpt.flash_config()?;
         let s = &config.spatial_attention;
         if config.condition_mode != "endpoints"
@@ -162,7 +167,7 @@ impl FlashModel {
             blocks,
             spatial_head: Linear::load(ckpt, "spatial_head.0", v.dim, config.spatial_head_dim)?,
             residual_projection: Linear::load(ckpt, "residual_projection", config.spatial_head_dim, pixels)?,
-            attention: LocalAttention::new()?,
+            attention: LocalAttention::new(precision)?,
             dtype,
             config,
         };

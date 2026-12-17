@@ -9,8 +9,8 @@ use mlx_rs::{Array, Dtype};
 use mlx_rs::ops::indexing::IndexOp;
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::wan::block::{StreamingRope, WanBlock};
+use relayvsr::int8::Precision;
 use relayvsr::wan::cache::SelfAttentionCache;
-use relayvsr::wan::model::Precision;
 use relayvsr::wan::rope::{streaming_positions, RopeTables};
 use relayvsr::wan::window_attention::{SpatialSpec, WindowPlan};
 

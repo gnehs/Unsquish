@@ -11,6 +11,7 @@ use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::attention::LocalAttention;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::flash::rope::PlaneRope;
+use relayvsr::int8::Precision;
 
 const RUNS: usize = 15;
 
@@ -80,11 +81,13 @@ fn main() {
     sum += mm("down", &inner, &bf16(&[hidden, v.dim]), 1.0);
     let gate_up = bf16(&[1, n, 2 * hidden]);
     sum += time("swiglu (fused)", || relayvsr::kernels::swiglu(&gate_up).unwrap());
-    let attention = LocalAttention::new().unwrap();
+    let attention = LocalAttention::new(Precision::Int8).unwrap();
+    let bf16_attention = LocalAttention::new(Precision::Bf16).unwrap();
     let q = bf16(&[1, v.heads, n, 64]);
     let keys = bf16(&[1, v.kv_heads, 4 * n, 64]);
     let windows = [[48, 48], [48, 48], [24, 24], [24, 24]];
-    sum += time("local attention kernel (4 planes)", || attention.attend(&q, &keys, &keys, grid, &windows).unwrap());
+    sum += time("local attention kernel, int8 scores (4 planes)", || attention.attend(&q, &keys, &keys, grid, &windows).unwrap());
+    time("local attention kernel, bf16 scores", || bf16_attention.attend(&q, &keys, &keys, grid, &windows).unwrap());
     let rope = PlaneRope::new(0, grid.0, grid.1, config.rope_theta, Dtype::Bfloat16).unwrap();
     let rope2 = PlaneRope::concat(&[&rope, &rope]).unwrap();
     let video = bf16(&[1, v.kv_heads, 2 * n, 64]);

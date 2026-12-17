@@ -5,7 +5,8 @@
 // threadgroup (32*HQ/HKV, 1, 1). Simdgroup g handles query head kv_head*HQ/HKV + g,
 // so the simdgroups of a threadgroup read identical keys.
 // Template: T, H, W, D, HQ, HKV, QF, P, CP (condition planes, -1 for none), TWIN,
-// TQH, TQW.
+// TQH, TQW, QK8. With QK8, q and k are int8 with float32 q_scale [B, HQ, QF*H*W]
+// and k_scale [B, HKV]; otherwise both scales are ignored.
 constexpr int N = H * W;
 constexpr int G = HQ / HKV;
 constexpr int NTY = (H + TQH - 1) / TQH;
@@ -18,10 +19,12 @@ const int batch = tg.z / HKV;
 const int kv_head = tg.z % HKV;
 const int head = kv_head * G + simdgroup_index_in_threadgroup;
 
-LocalAttention<T, D> state;
+using QK = metal::conditional_t<QK8, int8_t, T>;
+LocalAttention<T, QK, D> state;
 state.coord = la_frag_coord(thread_index_in_simdgroup);
 int qys[2], qxs[2];
-const device T* q_rows[2];
+const device QK* q_rows[2];
+const device float* q_scales[2];
 device T* out_rows[2];
 for (short i = 0; i < 2; i++) {
   const int r = state.coord.y + 8 * i;
@@ -30,9 +33,10 @@ for (short i = 0; i < 2; i++) {
   const bool valid = qys[i] < H && qxs[i] < W;
   const int offset = ((batch * HQ + head) * QF * N + qt * N + qys[i] * W + qxs[i]) * D;
   q_rows[i] = valid ? q + offset : nullptr;
+  q_scales[i] = q_scale + offset / D;
   out_rows[i] = valid ? out + offset : nullptr;
 }
-state.load_q(q_rows);
+state.load_q(q_rows, q_scales, QK8 ? k_scale[batch * HKV + kv_head] : 1.0f);
 
 const int ylast = min(qy0 + TQH, H) - 1;
 const int xlast = min(qx0 + TQW, W) - 1;

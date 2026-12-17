@@ -28,6 +28,28 @@ def _cdiv(a, b):
     return -(-a // b)
 
 
+def _int8_rows(x):
+    """Symmetric int8 per row of the last axis, and the float32 scales."""
+    x = x.astype(mx.float32)
+    scale = mx.maximum(mx.abs(x).max(axis=-1) / 127.0, 1e-12)
+    return mx.clip(mx.round(x / scale[..., None]), -127, 127).astype(mx.int8), scale
+
+
+def _qk_inputs(query, key, key_token_axis, qk8):
+    """Kernel inputs q, k, q_scale, k_scale. With qk8, Q is quantized per token and K,
+    centred over its tokens per head (a constant shift of each query's scores), with one
+    scale per head."""
+    if not qk8:
+        unused = mx.zeros((16,), dtype=mx.float32)  # MLX passes tiny inputs as constant
+        return query, key, unused, unused
+    key = key.astype(mx.float32)
+    q, q_scale = _int8_rows(query)
+    centred = key - key.mean(axis=key_token_axis, keepdims=True)
+    k_scale = mx.maximum(mx.abs(centred).max(axis=(key_token_axis, -1), keepdims=True) / 127.0, 1e-12)
+    k = mx.clip(mx.round(centred / k_scale), -127, 127).astype(mx.int8)
+    return q, k, q_scale, k_scale.reshape(key.shape[0], -1)
+
+
 def wan_spatial_attention(
     query,
     key,
@@ -43,6 +65,7 @@ def wan_spatial_attention(
     key_frame_offset=0,
     tile=(2, 8),
     simdgroups=(2, 2),
+    qk8=False,
 ):
     """[B, frames*H*W, heads, D] -> same; SpatialAttentionSpec.mask_mod semantics."""
     key_frames = frames if key_frames is None else key_frames
@@ -56,8 +79,9 @@ def wan_spatial_attention(
         raise ValueError("Every query must have a corresponding key frame")
     sgx, sgy = simdgroups
     tqh, tqw = tile
-    return _kernel("wan_spatial_attention", ("q", "k", "v"))(
-        inputs=[query, key, value],
+    q, k, q_scale, k_scale = _qk_inputs(query, key, 1, qk8)
+    return _kernel("wan_spatial_attention", ("q", "k", "v", "q_scale", "k_scale"))(
+        inputs=[q, k, value, q_scale, k_scale],
         template=[
             ("T", query.dtype),
             ("H", height),
@@ -74,6 +98,7 @@ def wan_spatial_attention(
             ("TQW", tqw),
             ("SGX", sgx),
             ("SGY", sgy),
+            ("QK8", qk8),
         ],
         grid=(
             _cdiv(width, tqw * sgx) * 32 * sgx * sgy,
@@ -99,6 +124,7 @@ def flash_local_attention(
     temporal_window=1,
     kv_plane_mask=None,
     tile=(4, 4),
+    qk8=False,
 ):
     """Q=[B,Hq,T*H*W,D], K/V=[B,Hkv,P*H*W,D]; local_attention_mask semantics, no relative RoPE."""
     b, hq, n, dim = query.shape
@@ -113,8 +139,9 @@ def flash_local_attention(
         kv_plane_mask = mx.ones((b, planes), dtype=mx.bool_)
     tqh, tqw = tile
     groups = hq // hkv
-    return _kernel("flash_local_attention", ("q", "k", "v", "windows", "plane_mask"))(
-        inputs=[query, key, value, mx.array(windows, dtype=mx.int32), kv_plane_mask],
+    q, k, q_scale, k_scale = _qk_inputs(query, key, 2, qk8)
+    return _kernel("flash_local_attention", ("q", "k", "v", "windows", "plane_mask", "q_scale", "k_scale"))(
+        inputs=[q, k, value, mx.array(windows, dtype=mx.int32), kv_plane_mask, q_scale, k_scale],
         template=[
             ("T", query.dtype),
             ("H", height),
@@ -128,6 +155,7 @@ def flash_local_attention(
             ("TWIN", temporal_window),
             ("TQH", tqh),
             ("TQW", tqw),
+            ("QK8", qk8),
         ],
         grid=(_cdiv(width, tqw) * 32 * groups, _cdiv(height, tqh) * query_frames, b * hkv),
         threadgroup=(32 * groups, 1, 1),
