@@ -5,21 +5,26 @@ The Metal sources are the contract shared with the Rust side: the header goes in
 parameter, exactly as passed below.
 """
 
+import os
 from functools import cache
 from pathlib import Path
 
 import mlx.core as mx
 
 METAL = Path(__file__).parent / "metal"
+# RELAYVSR_PORTABLE=1 builds the kernels without the neural accelerators (LA_PORTABLE), as the
+# Rust side does on M1 to M4, so they can be tested on an M5 too.
+PORTABLE = os.environ.get("RELAYVSR_PORTABLE") == "1"
 
 
 @cache
 def _kernel(name, input_names):
+    header = (METAL / "local_attention.h").read_text()
     return mx.fast.metal_kernel(
-        name=name,
+        name=f"{name}_portable" if PORTABLE else name,
         input_names=list(input_names),
         output_names=["out"],
-        header=(METAL / "local_attention.h").read_text(),
+        header=f"#define LA_PORTABLE\n{header}" if PORTABLE else header,
         source=(METAL / f"{name}.metal").read_text(),
     )
 

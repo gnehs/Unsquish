@@ -1,5 +1,5 @@
 //! Shifted-window spatial attention, as `SpatialAttentionSpec.mask_mod` defines it, run by
-//! the fused Metal kernel in `kernels/metal` (needs an M5 for its neural accelerators).
+//! the fused Metal kernel in `kernels/metal`, on the M5's neural accelerators where it has them.
 
 use mlx_rs::fast::{
     MetalKernel, MetalKernelApplyOptions, MetalKernelOptions, MetalKernelOutput, TemplateArg,
@@ -8,7 +8,7 @@ use mlx_rs::Array;
 
 use crate::error::{Error, Result};
 use crate::int8::unused_scales;
-use crate::kernels::{HEADER, WAN_SPATIAL_ATTENTION};
+use crate::kernels::{attention_kernel, WAN_SPATIAL_ATTENTION};
 
 
 /// Queries per simdgroup (rows x columns) and simdgroups per threadgroup, from the
@@ -42,12 +42,13 @@ impl WindowPlan {
             .checked_sub(spec.key_frame_offset)
             .filter(|offset| offset + spec.frames <= spec.key_frames)
             .ok_or_else(|| Error::Shape("every query frame needs its key frame".into()))?;
+        let (name, header) = attention_kernel("wan_spatial_attention");
         let kernel = MetalKernel::new(
-            "wan_spatial_attention",
+            &name,
             &["q", "k", "v", "q_scale", "k_scale"],
             &["out"],
             WAN_SPATIAL_ATTENTION,
-            MetalKernelOptions { header: HEADER.into(), ensure_row_contiguous: true, ..Default::default() },
+            MetalKernelOptions { header, ensure_row_contiguous: true, ..Default::default() },
         )?;
         let int = |name: &str, value: usize| (name.to_owned(), TemplateArg::Int(value as i32));
         let template_args = vec![

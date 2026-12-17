@@ -7,6 +7,48 @@ use mlx_rs::{ops, Array, Dtype};
 
 use crate::error::{Error, Result};
 
+/// Whether this GPU has neural accelerators (M5 and later), decided as MLX's own
+/// `is_nax_available` does: Apple GPU generation 17 or later, from an architecture name such
+/// as `applegpu_g17s` (18 for a phone's, ending in `p`). `RELAYVSR_PORTABLE=1` answers no, to
+/// test on an M5 the kernels that M1 to M4 run.
+pub fn neural_accelerators() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        if std::env::var_os("RELAYVSR_PORTABLE").is_some_and(|v| v == "1") {
+            return false;
+        }
+        let Some(arch) = gpu_architecture() else { return false };
+        let digits = arch.as_bytes();
+        let generation = match digits.len() {
+            n if n >= 3 => {
+                let digit = |b: u8| if b.is_ascii_digit() { (b - b'0') as u32 } else { 0 };
+                digit(digits[n - 3]) * 10 + digit(digits[n - 2])
+            }
+            _ => 0,
+        };
+        generation >= if arch.ends_with('p') { 18 } else { 17 }
+    })
+}
+
+/// MLX's name for the GPU's architecture, such as `applegpu_g17s`.
+fn gpu_architecture() -> Option<String> {
+    use mlx_sys::*;
+    // SAFETY: each object is created and freed here, and the string is copied before the
+    // info that owns it is freed.
+    unsafe {
+        let device = mlx_device_new_type(mlx_device_type__MLX_GPU, 0);
+        let mut info = mlx_device_info_new();
+        let mut value: *const std::os::raw::c_char = std::ptr::null();
+        let arch = (mlx_device_info_get(&mut info, device) == 0
+            && mlx_device_info_get_string(&mut value, info, c"architecture".as_ptr()) == 0
+            && !value.is_null())
+        .then(|| std::ffi::CStr::from_ptr(value).to_string_lossy().into_owned());
+        mlx_device_info_free(info);
+        mlx_device_free(device);
+        arch
+    }
+}
+
 /// Whether the models run their heavy matmuls in int8 on the neural accelerators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
@@ -16,6 +58,21 @@ pub enum Precision {
     /// memory) and Flash's attention scores from int8 Q and K (see [`attention_qk`]). The
     /// video stays as close to PyTorch's as the bf16 path's, 41.45 against 41.52 dB.
     Int8,
+}
+
+impl Precision {
+    /// [`Precision::Int8`] where the GPU has neural accelerators, [`Precision::Bf16`] elsewhere.
+    pub fn for_this_gpu() -> Self {
+        if neural_accelerators() { Self::Int8 } else { Self::Bf16 }
+    }
+
+    /// Int8 runs only on the neural accelerators.
+    pub(crate) fn check(self) -> Result<()> {
+        if self == Self::Int8 && !neural_accelerators() {
+            return Err(Error::Gpu("int8 needs an M5 or later".into()));
+        }
+        Ok(())
+    }
 }
 
 const QUANTIZE_THREADS: i32 = 256;

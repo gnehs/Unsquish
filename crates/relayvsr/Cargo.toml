@@ -7,6 +7,8 @@ description = "RelayVSR video super-resolution inference on MLX"
 
 [dependencies]
 mlx-rs.workspace = true
+# The version mlx-rs pins, for the device info it does not expose.
+mlx-sys = { version = "=0.7.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

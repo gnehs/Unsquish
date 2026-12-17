@@ -1,6 +1,7 @@
 """Fused kernels vs the dense CPU fp32 references of inference/tests.
 
 Run from kernels/: uv run python -m pytest tests  (or uv run python tests/test_kernels.py)
+With RELAYVSR_PORTABLE=1 they test the build without the neural accelerators (M1 to M4).
 """
 
 import itertools

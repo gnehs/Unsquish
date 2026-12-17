@@ -43,10 +43,11 @@ pub struct WanStream {
 
 impl WanModel {
     pub fn load(ckpt: &mut Checkpoint) -> Result<Self> {
-        Self::load_with(ckpt, Precision::Int8)
+        Self::load_with(ckpt, Precision::for_this_gpu())
     }
 
     pub fn load_with(ckpt: &mut Checkpoint, precision: Precision) -> Result<Self> {
+        precision.check()?;
         let config = ckpt.wan_config()?;
         // The 2x export keeps its input projection in float32; PyTorch runs it in bfloat16.
         ckpt.cast_floats(Dtype::Bfloat16)?;

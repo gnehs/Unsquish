@@ -8,6 +8,18 @@ use mlx_rs::fast::{MetalKernel, MetalKernelApplyOptions, MetalKernelOptions, Met
 use mlx_rs::{Array, Dtype};
 
 use crate::error::{Error, Result};
+use crate::int8::neural_accelerators;
+
+/// `MetalKernel::new`'s name and header for an attention kernel on this GPU: without neural
+/// accelerators, the header's portable matmuls (`LA_PORTABLE`), under a name of their own so
+/// that MLX never reuses the other build.
+pub fn attention_kernel(name: &str) -> (String, String) {
+    if neural_accelerators() {
+        (name.to_owned(), HEADER.to_owned())
+    } else {
+        (format!("{name}_portable"), format!("#define LA_PORTABLE\n{HEADER}"))
+    }
+}
 
 const THREADGROUP: i32 = 256;
 

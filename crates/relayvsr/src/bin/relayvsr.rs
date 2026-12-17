@@ -20,6 +20,7 @@ use std::time::Instant;
 use mlx_rs::Dtype;
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::model::FlashModel;
+use relayvsr::int8::neural_accelerators;
 use relayvsr::pipeline::Upscaler;
 use relayvsr::video::{is_image, probe, read_image, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
 use relayvsr::wan::model::WanModel;
@@ -199,13 +200,16 @@ impl Previews {
 /// M5 Pro with int8 Wan (2x model: 10.0, 13.0 and 22.2 GiB at 1920x1080, 2560x1440 and
 /// 3840x2160; 4x: 22.1, 35.0, 41.6 and 67.0 GiB at 1920x1080, 2560x1440, 2832x1592 and
 /// 3840x2160). The process's own peak stops following it past about 48 GiB, where MLX starts
-/// to release its buffer cache.
+/// to release its buffer cache. Without neural accelerators Wan keeps its bfloat16 weights,
+/// 4.1 GiB more at either scale (the 540p demo clip on an M5 Pro, `RELAYVSR_PORTABLE=1`).
 fn image_peak_gib(scale: usize, width: usize, height: usize) -> f64 {
     let megapixels = (width * height) as f64 / 1e6;
-    match scale {
-        2 => 6.0 + 2.0 * megapixels,
-        _ => 7.2 + 7.2 * megapixels,
-    }
+    let weights = if neural_accelerators() { 0.0 } else { 4.1 };
+    weights
+        + match scale {
+            2 => 6.0 + 2.0 * megapixels,
+            _ => 7.2 + 7.2 * megapixels,
+        }
 }
 
 /// Past this share of the installed memory an image still finishes, but slower, with other

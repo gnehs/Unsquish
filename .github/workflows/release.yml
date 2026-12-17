@@ -103,7 +103,7 @@ jobs:
             ${{ env.IS_PRERELEASE == 'true' && '> This is a pre-release for testing. Homebrew stays on the latest stable version.' || '- Homebrew: `brew install --cask gnehs/tap/unsquish`' }}
             - [macOS (Apple silicon)](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Unsquish_${{ github.ref_name }}.dmg): drag Unsquish into Applications.
 
-            It needs a Mac with an M5 chip and ffmpeg (`brew install ffmpeg`; the Homebrew cask installs it). The app downloads the model the first time it runs.
+            It needs an Apple silicon Mac and ffmpeg (`brew install ffmpeg`; the Homebrew cask installs it). The app downloads the model the first time it runs. It is fastest on an M5 or later, whose neural accelerators it uses.
 
             The app is not notarized. If macOS will not open the downloaded copy, run `xattr -dr com.apple.quarantine /Applications/Unsquish.app` once.
 

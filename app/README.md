@@ -46,7 +46,8 @@ with opaque theme colors.
 
 ## Running it
 
-It needs an M5 Mac (the fused attention kernels use its neural accelerators), ffmpeg
+It needs an Apple silicon Mac (an M5 or later runs the fused attention kernels on its neural
+accelerators), ffmpeg
 (`brew install ffmpeg`), and nsh (`brew install longbridge/tap/nsh`). The app downloads the model
 itself; `relayvsr` run by hand still reads `inference/weights` unless given `--weights`.
 

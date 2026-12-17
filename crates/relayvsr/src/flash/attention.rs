@@ -6,7 +6,7 @@ use mlx_rs::Array;
 
 use crate::error::{Error, Result};
 use crate::int8::{attention_qk, unused_scales, Precision};
-use crate::kernels::{FLASH_LOCAL_ATTENTION, HEADER};
+use crate::kernels::{attention_kernel, FLASH_LOCAL_ATTENTION};
 
 /// Queries per simdgroup, rows x columns, from the kernel's tile sweep at 540p.
 const TILE: (usize, usize) = (4, 4);
@@ -19,12 +19,14 @@ pub struct LocalAttention {
 impl LocalAttention {
     /// At [`Precision::Int8`] the scores come from int8 Q and K, see [`attention_qk`].
     pub fn new(precision: Precision) -> Result<Self> {
+        precision.check()?;
+        let (name, header) = attention_kernel("flash_local_attention");
         let kernel = MetalKernel::new(
-            "flash_local_attention",
+            &name,
             &["q", "k", "v", "windows", "plane_mask", "q_scale", "k_scale"],
             &["out"],
             FLASH_LOCAL_ATTENTION,
-            MetalKernelOptions { header: HEADER.into(), ensure_row_contiguous: true, ..Default::default() },
+            MetalKernelOptions { header, ensure_row_contiguous: true, ..Default::default() },
         )?;
         Ok(Self { kernel, qk8: precision == Precision::Int8 })
     }

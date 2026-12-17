@@ -12,6 +12,8 @@ pub enum Error {
     Checkpoint(String),
     #[error("shape: {0}")]
     Shape(String),
+    #[error("GPU: {0}")]
+    Gpu(String),
     #[error("video: {0}")]
     Video(String),
     #[error(transparent)]

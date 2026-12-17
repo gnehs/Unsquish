@@ -118,10 +118,11 @@ pub struct FlashStream {
 
 impl FlashModel {
     pub fn load(ckpt: &mut Checkpoint, dtype: Dtype) -> Result<Self> {
-        Self::load_with(ckpt, dtype, Precision::Int8)
+        Self::load_with(ckpt, dtype, Precision::for_this_gpu())
     }
 
     pub fn load_with(ckpt: &mut Checkpoint, dtype: Dtype, precision: Precision) -> Result<Self> {
+        precision.check()?;
         let config = ckpt.flash_config()?;
         let s = &config.spatial_attention;
         if config.condition_mode != "endpoints"

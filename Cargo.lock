@@ -498,6 +498,7 @@ name = "relayvsr"
 version = "0.1.0"
 dependencies = [
  "mlx-rs",
+ "mlx-sys",
  "serde",
  "serde_json",
  "thiserror",
