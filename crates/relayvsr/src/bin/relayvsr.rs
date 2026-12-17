@@ -25,8 +25,8 @@ const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encod
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
 [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
-/// Longest side of preview images, in pixels.
-const PREVIEW_SIZE: usize = 1920;
+/// Longest side of preview images, in pixels: enough for a viewer to zoom into 4K output.
+const PREVIEW_SIZE: usize = 3840;
 /// Frames the time estimate averages over, about two keyframe windows.
 const RATE_WINDOW: usize = 32;
 
@@ -114,12 +114,10 @@ impl Reporter {
 
 /// Write one RGB24 frame as a JPEG no larger than `PREVIEW_SIZE`, through ffmpeg.
 fn write_jpeg(rgb: &[u8], width: usize, height: usize, path: &Path) -> std::io::Result<()> {
-    let filter = format!(
-        "scale='min({PREVIEW_SIZE},iw)':'min({PREVIEW_SIZE},ih)':force_original_aspect_ratio=decrease:flags=bicubic"
-    );
+    let fit = format!("scale='min({PREVIEW_SIZE},iw)':'min({PREVIEW_SIZE},ih)':force_original_aspect_ratio=decrease:flags=bicubic");
     let mut child = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-        .args(["-s", &format!("{width}x{height}"), "-i", "-", "-vf", &filter, "-q:v", "3", "-frames:v", "1"])
+        .args(["-s", &format!("{width}x{height}"), "-i", "-", "-vf", &fit, "-q:v", "3", "-frames:v", "1"])
         .arg(path)
         .stdin(Stdio::piped())
         .spawn()?;

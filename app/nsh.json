@@ -1,0 +1,37 @@
+{
+  "name": "Unsquish",
+  "id": "app.unsquish",
+  "version": "0.1.0",
+  "build": 1,
+  "icon": "icon/AppIcon.png",
+  "window": {
+    "title": "Unsquish",
+    "defaultSize": {
+      "width": 1280,
+      "height": 800
+    }
+  },
+  "capabilities": {
+    "process": {
+      "execute": [
+        "ffprobe",
+        "osascript",
+        "relayvsr"
+      ]
+    },
+    "fs": {
+      "read": [
+        "${homeDir}",
+        "/Volumes",
+        "${cacheDir}"
+      ],
+      "write": [
+        "${homeDir}",
+        "/Volumes",
+        "${cacheDir}"
+      ]
+    },
+    "picker": true,
+    "application": true
+  }
+}
