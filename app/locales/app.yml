@@ -198,9 +198,18 @@ model.errors.download:
 model.errors.folder:
   en: "Cannot read the model folder: %{reason}"
   zh-Hant: "讀不到模型資料夾：%{reason}"
-models.description:
-  en: "Wan2.2 keyframes with the Flash decoder · Apache-2.0"
-  zh-Hant: "Wan2.2 關鍵幀加 Flash 解碼器 · Apache-2.0"
+models.description4:
+  en: "Every task can run on it; x2 tasks halve its output · Apache-2.0"
+  zh-Hant: "所有任務都能用；×2 任務會把輸出縮小一半 · Apache-2.0"
+models.description2:
+  en: "Trained for 2x, so x2 tasks run faster · Apache-2.0"
+  zh-Hant: "專為 ×2 訓練，×2 任務跑得更快 · Apache-2.0"
+models.why4:
+  en: "Needed before anything can be upscaled."
+  zh-Hant: "放大任何影片前都需要這個模型。"
+models.why2:
+  en: "Optional. Without it, x2 tasks use the x4 model."
+  zh-Hant: "選用。沒有它時，×2 任務會改用 ×4 模型。"
 models.installed:
   en: "Installed"
   zh-Hant: "已安裝"
@@ -247,11 +256,14 @@ models.removeDetail:
   en: "Frees %{size}; you can download it again later"
   zh-Hant: "釋放 %{size}，需要時可以再下載"
 models.confirmTitle:
-  en: "Move the model to the Trash?"
-  zh-Hant: "要把模型移到垃圾桶嗎？"
-models.confirmBody:
+  en: "Move %{name} to the Trash?"
+  zh-Hant: "要把 %{name} 移到垃圾桶嗎？"
+models.confirmBody4:
   en: "You will need to download %{size} again before upscaling."
   zh-Hant: "之後放大影片前，需要重新下載 %{size}。"
+models.confirmBody2:
+  en: "x2 tasks will use the x4 model until you download it again."
+  zh-Hant: "重新下載前，×2 任務會改用 ×4 模型。"
 models.cancel:
   en: "Cancel"
   zh-Hant: "取消"

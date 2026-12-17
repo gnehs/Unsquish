@@ -17,13 +17,20 @@ videos and runs them one at a time through the `relayvsr` command in `crates/rel
   "暫停更新" holds a frame to look at. A finished task plays its video, or shows its last frame.
 - **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
   (auto, light or dark). Output sets the default scale, encoder and decoder for new tasks.
-  Models shows the model's state, files and folder, verifies its SHA-256 again, and moves it to
-  the Trash. Choices are kept with nsh's `Storage` and applied before the window opens.
-- **Model download.** When the model is missing the sidebar offers to download it (10.2 GB) from
-  [kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR) on Hugging Face, pinned to one
-  revision, into `~/Library/Application Support/app.unsquish/weights`; nothing downloads until the
-  user presses the button. It checks free space first, can pause and resume, and checks each
-  file's SHA-256 before using it. Tasks added meanwhile wait and start once it is done.
+  Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,
+  and moves it to the Trash. Choices are kept with nsh's `Storage` and applied before the window
+  opens.
+- **Models.** Two models, each about 10.2 GB from Hugging Face, pinned to one revision, in
+  `~/Library/Application Support/app.unsquish/weights`:
+  - RelayVSR x4 ([kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR)) runs every task.
+    While it is missing the sidebar offers to download it.
+  - RelayVSR x2 ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) is
+    optional and downloaded from Settings. x2 tasks run on it when it is there, and otherwise
+    halve the x4 model's output.
+
+  Nothing downloads until the user presses the button. A download checks free space first, can
+  pause and resume, and checks each file's SHA-256 before using it. Tasks wait until their model
+  is there.
 - **VideoToolbox.** Encoding defaults to Apple's hardware HEVC encoder and decoding to its
   hardware decoder, with x264 and software decoding as alternatives in Settings.
 

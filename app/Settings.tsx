@@ -5,7 +5,7 @@ import { AlertDialog } from "nsh/base";
 import fs from "fs/promises";
 import { Icon, Button, Segmented, Dropdown, Group, Row, Bar, type IconName } from "./ui";
 import { language, appearance, defaults, setLanguage, setAppearance, setDefaults, type Appearance, type Language } from "./preferences";
-import { weights, weightsDir, totalBytes, FILES, REPOSITORY_URL, download, pause, verify, removeModel, freeBytes } from "./weights";
+import { models, weightsDir, freeBytes, type Model } from "./weights";
 import type { Encoder, Decoder, Scale } from "./queue";
 
 type Tab = "general" | "output" | "models";
@@ -119,8 +119,7 @@ function Output() {
   );
 }
 
-function StatusPill() {
-  const s = weights;
+function StatusPill(props: { model: Model }) {
   const tones = {
     success: ["bg-success", "text-success"],
     primary: ["bg-primary", "text-primary"],
@@ -128,12 +127,12 @@ function StatusPill() {
     "muted-foreground": ["bg-muted-foreground", "text-muted-foreground"],
   };
   const look = (): { tone: keyof typeof tones; text: string } => {
-    const state = s();
+    const state = props.model.state();
     switch (state.kind) {
       case "ready":
         return { tone: "success", text: t("models.installed") };
       case "downloading":
-        return { tone: "primary", text: t("models.downloading", { percent: String(Math.floor((100 * state.done) / totalBytes)) }) };
+        return { tone: "primary", text: t("models.downloading", { percent: String(Math.floor((100 * state.done) / props.model.totalBytes)) }) };
       case "verifying":
         return { tone: "primary", text: t("models.verifyingPill") };
       case "paused":
@@ -152,49 +151,45 @@ function StatusPill() {
   );
 }
 
-function Models() {
-  const free = signal<number | null>(null);
-  effect(() => {
-    weights();
-    freeBytes().then((n) => free.set(n), () => free.set(null));
-  });
-  const state = weights;
+/** One model: its state and download, its files, and checking or removing it. */
+function ModelSection(props: { model: Model }) {
+  const { model } = props;
+  const { state, totalBytes } = model;
+  const id = `x${model.scale}`;
   const done = () => {
     const s = state();
     return s.kind === "ready" ? totalBytes : "done" in s ? s.done : 0;
   };
   const busy = () => state().kind === "downloading" || state().kind === "verifying" || state().kind === "checking";
-  const reveal = async () => {
-    await fs.mkdir(weightsDir, { recursive: true });
-    revealPath(weightsDir);
-  };
   const confirmRemove = async () => {
     const result = await AlertDialog.show({
-      title: t("models.confirmTitle"),
-      description: t("models.confirmBody", { size: gigabytes(totalBytes) }),
+      title: t("models.confirmTitle", { name: `RelayVSR ×${model.scale}` }),
+      description: t(`models.confirmBody${model.scale}`, { size: gigabytes(totalBytes) }),
       actions: [
         { id: "cancel", label: t("models.cancel"), role: "cancel" },
         { id: "remove", label: t("models.remove"), role: "destructive" },
       ],
     });
-    if (result.action === "remove") removeModel();
+    if (result.action === "remove") model.remove();
   };
   return (
-    <>
+    <View class="gap-2">
       <View class="rounded-xl border border-border bg-card p-4 gap-3.5">
         <View class="flex-row items-center gap-3">
-          <View class="size-11 items-center justify-center rounded-xl bg-primary">
-            <Icon name="sparkles" size={22} color="primary-foreground" />
+          <View class={`size-11 items-center justify-center rounded-xl ${model.scale === 4 ? "bg-primary" : "bg-accent"}`}>
+            <Text class={`text-[15px] font-bold ${model.scale === 4 ? "text-primary-foreground" : "text-primary"}`}>{`×${model.scale}`}</Text>
           </View>
           <View class="flex-1 gap-0.5">
-            <Text class="text-[15px] font-semibold text-foreground">RelayVSR ×4</Text>
-            <Text class="text-[11px] text-muted-foreground">{t("models.description")}</Text>
+            <Text class="text-[15px] font-semibold text-foreground">{`RelayVSR ×${model.scale}`}</Text>
+            <Text class="text-[11px] text-muted-foreground">{t(`models.description${model.scale}`)}</Text>
           </View>
-          <StatusPill />
+          <StatusPill model={model} />
         </View>
         {state().kind === "ready" ? null : (
           <View class="gap-2">
-            <Bar value={(100 * done()) / totalBytes} tone={state().kind === "failed" ? "destructive" : "primary"} />
+            {state().kind === "missing" && done() === 0 ? null : (
+              <Bar value={(100 * done()) / totalBytes} tone={state().kind === "failed" ? "destructive" : "primary"} />
+            )}
             <View class="flex-row items-center gap-2">
               <Text class={`flex-1 text-[11px] ${state().kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
                 {(() => {
@@ -203,41 +198,59 @@ function Models() {
                   if (s.kind === "verifying") return t("model.verifying", { file: s.file });
                   if (s.kind === "downloading" && s.bytesPerSecond > 0)
                     return t("model.progress", { done: gigabytes(s.done), total: gigabytes(totalBytes), speed: (s.bytesPerSecond / 1e6).toFixed(0) });
+                  if (s.kind === "missing" && s.done === 0) return t(`models.why${model.scale}`);
                   return `${gigabytes(done())} / ${gigabytes(totalBytes)}`;
                 })()}
               </Text>
               {state().kind === "downloading" ? (
-                <Button label={t("model.pause")} icon="pause" onPress={pause} />
+                <Button label={t("model.pause")} icon="pause" onPress={model.pause} />
               ) : state().kind === "verifying" || state().kind === "checking" ? null : (
                 <Button
-                  testID="settings-download"
+                  testID={`download-${id}`}
                   label={done() > 0 ? t("model.resume") : t("model.download", { size: gigabytes(totalBytes) })}
                   icon="download"
-                  variant="primary"
-                  onPress={download}
+                  variant={model.scale === 4 ? "primary" : "secondary"}
+                  onPress={model.download}
                 />
               )}
             </View>
           </View>
         )}
       </View>
-      <Group title={t("models.details")}>
-        <Row label={t("models.source")} detail={REPOSITORY_URL.replace("https://", "")} />
-        {FILES.map((file) => (
+      <Group>
+        <Row label={t("models.source")} detail={model.repositoryUrl.replace("https://", "")} />
+        {model.files.map((file) => (
           <Row label={file.name} detail={`SHA-256 ${file.sha256.slice(0, 12)}…`}>
             <Text class="text-xs text-muted-foreground">{gigabytes(file.size)}</Text>
           </Row>
         ))}
-        <Row label={t("models.location")} detail={weightsDir.replace(/^\/Users\/[^/]+/, "~")} last>
-          <Button label={t("finished.reveal")} icon="folder" onPress={reveal} />
-        </Row>
-      </Group>
-      <Group footer={free() === null ? undefined : t("models.free", { size: gigabytes(free()!) })}>
         <Row label={t("models.verify")} detail={t("models.verifyDetail")} icon="shield">
-          <Button label={t("models.verifyAction")} disabled={state().kind !== "ready"} onPress={verify} />
+          <Button testID={`verify-${id}`} label={t("models.verifyAction")} disabled={state().kind !== "ready"} onPress={model.verify} />
         </Row>
         <Row label={t("models.remove")} detail={t("models.removeDetail", { size: gigabytes(totalBytes) })} icon="trash" danger last>
-          <Button label={t("models.removeAction")} variant="destructive" disabled={done() === 0 || busy()} onPress={confirmRemove} />
+          <Button testID={`remove-${id}`} label={t("models.removeAction")} variant="destructive" disabled={done() === 0 || busy()} onPress={confirmRemove} />
+        </Row>
+      </Group>
+    </View>
+  );
+}
+
+function Models() {
+  const free = signal<number | null>(null);
+  effect(() => {
+    models.forEach((model) => model.state());
+    freeBytes().then((n) => free.set(n), () => free.set(null));
+  });
+  const reveal = async () => {
+    await fs.mkdir(weightsDir, { recursive: true });
+    revealPath(weightsDir);
+  };
+  return (
+    <>
+      {models.map((model) => <ModelSection model={model} />)}
+      <Group footer={free() === null ? undefined : t("models.free", { size: gigabytes(free()!) })}>
+        <Row label={t("models.location")} detail={weightsDir.replace(/^\/Users\/[^/]+/, "~")} last>
+          <Button label={t("finished.reveal")} icon="folder" onPress={reveal} />
         </Row>
       </Group>
     </>

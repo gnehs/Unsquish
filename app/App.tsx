@@ -5,7 +5,7 @@ import process from "process";
 import { Compare, fileUrl } from "./Compare";
 import { Settings } from "./Settings";
 import { Icon, Button, Segmented, Bar } from "./ui";
-import { weights, totalBytes, download, pause, prepare } from "./weights";
+import { x4, models, modelFor } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
@@ -83,7 +83,7 @@ function status(job: Job, at: number) {
   const s = job.state;
   switch (s.kind) {
     case "queued":
-      return weights().kind === "ready" ? t("job.queued", { time: duration(remaining(job, at)) }) : t("job.waitingModel");
+      return modelFor(job.options.scale) ? t("job.queued", { time: duration(remaining(job, at)) }) : t("job.waitingModel");
     case "loading":
       return t("job.loading");
     case "running":
@@ -176,9 +176,9 @@ function gigabytes(bytes: number) {
   return `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
-/** Shown in the sidebar until the model is on disk. */
+/** Shown in the sidebar until the 4x model, which every task can run on, is on disk. */
 function ModelCard() {
-  const state = weights;
+  const { state, totalBytes, download, pause } = x4;
   const fraction = () => {
     const s = state();
     return "done" in s ? (100 * s.done) / totalBytes : 0;
@@ -271,7 +271,7 @@ function Sidebar() {
           }
         </View>
       </Scroll>
-      {weights().kind !== "ready" ? <ModelCard /> : null}
+      {x4.state().kind !== "ready" ? <ModelCard /> : null}
       {() => (notice() ? (
         <View role="button" onPress={() => notice.set("")} class="mx-2 mb-2 flex-row items-start gap-2 rounded-lg bg-destructive-soft px-3 py-2">
           <Icon name="alert" size={14} color="destructive" />
@@ -562,6 +562,6 @@ function App() {
 }
 
 loadSettings().then(() => {
-  prepare();
+  models.forEach((model) => model.prepare());
   mount(App);
 });

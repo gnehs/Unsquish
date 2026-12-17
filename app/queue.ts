@@ -2,7 +2,7 @@ import { signal, computed } from "nsh";
 import { Application } from "nsh/desktop";
 import process from "process";
 import fs from "fs/promises";
-import { weights, weightsDir, onReady } from "./weights";
+import { weightsDir, models, modelFor, x4 } from "./weights";
 
 export type Scale = 2 | 4;
 export type Encoder = "hevc-videotoolbox" | "h264-videotoolbox" | "x264";
@@ -53,14 +53,15 @@ export interface Job {
 const binary = "relayvsr";
 const previewRoot = `${process.cacheDir}/previews`;
 
-/** Seconds per output frame per input megapixel, from the 540p demo (1.17 s at 960x544). */
-const defaultRate = 2.24;
+/** Seconds per output frame per input megapixel on each model, from the 540p demo: 1.17 s
+ * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one. */
+const defaultRates: Record<number, number> = { 4: 2.24, 2: 0.56 };
 /** Seconds to start the process and load both models. */
 const startupSeconds = 12;
 
 export const jobs = signal<Job[]>([]);
-/** Seconds per frame per input megapixel, learned from the jobs run so far. */
-const rate = signal(defaultRate);
+/** Seconds per frame per input megapixel on each model, learned from the jobs run so far. */
+const rates = signal(defaultRates);
 /** Ticks every second, so countdowns move between progress events. */
 export const now = signal(Date.now());
 setInterval(() => now.set(Date.now()), 1000);
@@ -87,14 +88,19 @@ function megapixels(info: VideoInfo) {
   return (info.width * info.height) / 1e6;
 }
 
+/** Seconds a job's frames take on the model it will run on. */
+function frameSeconds(job: Job) {
+  return job.info.frames * rates()[(modelFor(job.options.scale) ?? x4).scale] * megapixels(job.info);
+}
+
 /** Seconds left for a job: the process's own estimate while it runs, otherwise the learned rate. */
 export function remaining(job: Job, at: number): number {
   const s = job.state;
   switch (s.kind) {
     case "queued":
-      return startupSeconds + job.info.frames * rate() * megapixels(job.info);
+      return startupSeconds + frameSeconds(job);
     case "loading":
-      return Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + job.info.frames * rate() * megapixels(job.info);
+      return Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + frameSeconds(job);
     case "running":
       return Math.max(0, s.eta - (at - s.etaAt) / 1000);
     default:
@@ -211,12 +217,12 @@ async function clearPreviews(id: string, keepThumbnail = false) {
   }
 }
 
-onReady(pump);
+models.forEach((model) => model.onReady(pump));
 
-/** Start the next queued job when nothing runs and the weights are there. */
+/** Start the next queued job whose model is there, when nothing runs. */
 function pump() {
-  if (child || weights().kind !== "ready") return;
-  const job = jobs().find((j) => j.state.kind === "queued");
+  if (child) return;
+  const job = jobs().find((j) => j.state.kind === "queued" && modelFor(j.options.scale));
   if (job) start(job);
 }
 
@@ -227,6 +233,7 @@ async function start(job: Job) {
   const startedAt = Date.now();
   update(job.id, () => ({ state: { kind: "loading", startedAt } }));
   let failure = "";
+  let modelScale: number = modelFor(job.options.scale)?.scale ?? 4;
   const args = [
     job.input, job.output,
     "--scale", String(job.options.scale),
@@ -251,11 +258,14 @@ async function start(job: Job) {
       return;
     }
     switch (event.event) {
+      case "start":
+        modelScale = event.model_scale ?? modelScale;
+        break;
       case "progress": {
         const total = event.total ?? job.info.frames;
         const learned = event.seconds_per_frame / megapixels(job.info);
         // The first window includes Wan's warm-up; learn once the rate has settled.
-        if (event.done >= 32) rate.set(learned);
+        if (event.done >= 32) rates.update((r) => ({ ...r, [modelScale]: learned }));
         update(job.id, () => ({
           state: {
             kind: "running", startedAt, done: event.done, total,
