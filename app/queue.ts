@@ -287,6 +287,7 @@ async function start(job: Job) {
   const startedAt = Date.now();
   update(job.id, () => ({ state: { kind: "loading", startedAt } }));
   let failure = "";
+  let lastStderr = "";
   const args = [
     job.input, job.output,
     "--scale", String(job.options.scale),
@@ -346,7 +347,7 @@ async function start(job: Job) {
     }
   });
   child.on("stderr", (line) => {
-    if (line.trim()) failure = line.trim();
+    if (line.trim()) lastStderr = line.trim();
   });
   child.on("exit", async ({ code, signal }) => {
     child = null;
@@ -355,7 +356,7 @@ async function start(job: Job) {
       update(job.id, () => ({ state: { kind: "cancelled" } }));
       await fs.unlink(job.output.replace(/\.mp4$/, ".partial.mp4")).catch(() => {});
     } else if (current && current.state.kind !== "done") {
-      const message = failure || (signal ? `stopped by ${signal}` : `exited with code ${code}`);
+      const message = failure || lastStderr || (signal ? `stopped by ${signal}` : `exited with code ${code}`);
       update(job.id, () => ({ state: { kind: "failed", message } }));
     }
     pump();

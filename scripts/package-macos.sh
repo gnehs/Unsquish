@@ -16,6 +16,11 @@ rm -rf "$out" && mkdir -p "$out"
 # The app finds relayvsr here when it is in Applications. Add it before signing: the signature
 # seals everything in the bundle.
 cp "$root/target/release/relayvsr" "$app/Contents/MacOS/relayvsr"
+# MLX's kernels. The binary names where mlx-sys installed them on this machine, which a user's
+# Mac does not have; relayvsr loads them from Contents/Resources when it finds them there.
+metallib=$(strings -a "$root/target/release/relayvsr" | grep -m1 '/mlx\.metallib$')
+[ -f "$metallib" ] || { echo "mlx.metallib not found: $metallib" >&2; exit 1; }
+cp "$metallib" "$app/Contents/Resources/mlx.metallib"
 codesign --force --sign - "$app/Contents/MacOS/relayvsr"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

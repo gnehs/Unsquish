@@ -419,8 +419,22 @@ fn add_homebrew_to_path() {
     }
 }
 
+/// Inside Unsquish.app MLX's kernels are in Contents/Resources, as codesign allows only code in
+/// Contents/MacOS. Elsewhere MLX loads them from where mlx-sys installed them when it was built.
+fn use_bundled_metallib() {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(path) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../Resources/mlx.metallib"))) else {
+        return;
+    };
+    if let (true, Ok(path)) = (path.is_file(), std::ffi::CString::new(path.as_os_str().as_bytes())) {
+        // SAFETY: a NUL-terminated path, set before MLX loads its library.
+        unsafe { mlx_sys::mlx_metal_set_metallib_path(path.as_ptr()) };
+    }
+}
+
 fn main() {
     add_homebrew_to_path();
+    use_bundled_metallib();
     let args = match parse_args() {
         Ok(args) => args,
         Err(message) => {
@@ -429,6 +443,22 @@ fn main() {
         }
     };
     let reporter = Arc::new(Reporter { json: args.json });
+    if args.json {
+        // A panic still prints to stderr, but its last line there is only a hint about
+        // RUST_BACKTRACE: report the message itself as the error event.
+        let default_hook = std::panic::take_hook();
+        let hook_reporter = reporter.clone();
+        std::panic::set_hook(Box::new(move |info| {
+            default_hook(info);
+            let payload = info.payload();
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".into());
+            hook_reporter.event(json!({"event": "error", "message": message}), String::new);
+        }));
+    }
     if let Err(error) = run(&args, reporter.clone()) {
         let mut event = json!({"event": "error", "message": error.to_string()});
         if let Some(e) = error.downcast_ref::<ImageTooLarge>() {
