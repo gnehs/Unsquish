@@ -1,0 +1,12 @@
+//! RelayVSR inference on MLX.
+//!
+//! The PyTorch implementation in `inference/` is the reference; every module here is
+//! checked against tensors recorded from it (see `tests/`).
+
+pub mod checkpoint;
+pub mod config;
+pub mod error;
+pub mod nn;
+pub mod wan;
+
+pub use error::{Error, Result};
