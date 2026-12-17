@@ -3,7 +3,6 @@
 //! PyTorch does; rotation happens in the model dtype.
 
 use mlx_rs::{ops, Array, Dtype};
-use mlx_rs::ops::indexing::{IndexOp, IntoStrideBy};
 
 use crate::error::Result;
 
@@ -57,10 +56,6 @@ impl PlaneRope {
 
     /// Rotate `x` `[B, heads, tokens, 64]`, keeping its dtype.
     pub fn apply(&self, x: &Array) -> Result<Array> {
-        let even = x.index((.., .., .., (0..).stride_by(2)));
-        let odd = x.index((.., .., .., (1..).stride_by(2)));
-        let rotated_even = even.multiply(&self.cos)?.subtract(&odd.multiply(&self.sin)?)?;
-        let rotated_odd = even.multiply(&self.sin)?.add(&odd.multiply(&self.cos)?)?;
-        Ok(ops::stack(&[rotated_even, rotated_odd], -1)?.reshape(x.shape())?)
+        crate::kernels::plane_rotary(x, &self.cos, &self.sin)
     }
 }

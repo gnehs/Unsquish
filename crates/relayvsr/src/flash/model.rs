@@ -80,9 +80,7 @@ impl Block {
         let merged = attended.transpose_axes(&[0, 2, 1, 3])?.reshape(&[s[0], s[2], -1])?;
         let hidden = hidden.add(&self.output.forward(&merged)?)?;
         let gate_up = self.gate_up.forward(&self.feed_forward_norm.forward(&hidden)?)?;
-        let halves = gate_up.split_equal(2, -1)?;
-        let inner = silu(&halves[0])?.multiply(&halves[1])?;
-        Ok(hidden.add(&self.down.forward(&inner)?)?)
+        Ok(hidden.add(&self.down.forward(&crate::kernels::swiglu(&gate_up)?)?)?)
     }
 }
 
@@ -172,6 +170,10 @@ impl FlashModel {
         Ok(model)
     }
 
+    pub fn config(&self) -> &FlashConfig {
+        &self.config
+    }
+
     pub fn dtype(&self) -> Dtype {
         self.dtype
     }
@@ -230,7 +232,7 @@ impl FlashModel {
     /// Upscale one LR frame `[1, H, W, 3]` in [-1, 1] (H, W multiples of 4) to
     /// `[1, 4H, 4W, 3]` in the model dtype.
     pub fn decode(&self, stream: &mut FlashStream, lr_frame: &Array) -> Result<Array> {
-        let &[b, height, width, 3] = lr_frame.shape() else {
+        let &[_, height, width, 3] = lr_frame.shape() else {
             return Err(Error::Shape("LR frame must be [B, H, W, 3]".into()));
         };
         let grid = (height as usize / TOKEN_STRIDE, width as usize / TOKEN_STRIDE);
@@ -267,10 +269,11 @@ impl FlashModel {
                 *video = Some((key.index((.., .., kept.clone())), value.index((.., .., kept))));
             }
         }
-        self.reconstruct(&hidden, &lr_frame, b, grid)
+        self.reconstruct(&hidden, &lr_frame)
     }
 
-    fn encode_lr(&self, lr_frame: &Array) -> Result<Array> {
+    /// LR frame to normalized tokens `[B, H*W/16, dim]`.
+    pub fn encode_lr(&self, lr_frame: &Array) -> Result<Array> {
         let [first, second, third, last] = &self.lr_encoder;
         let mut x = lr_frame.clone();
         for conv in [first, second, third] {
@@ -281,54 +284,9 @@ impl FlashModel {
         self.lr_norm.forward(&x.reshape(&[s[0], s[1] * s[2], s[3]])?)
     }
 
-    fn reconstruct(&self, hidden: &Array, lr_frame: &Array, b: i32, (h, w): (usize, usize)) -> Result<Array> {
+    /// Tokens `[B, h*w, dim]` to the bicubic base of `lr_frame` plus the pixel-shuffled residual.
+    pub fn reconstruct(&self, hidden: &Array, lr_frame: &Array) -> Result<Array> {
         let pixels = self.residual_projection.forward(&silu(self.spatial_head.forward(hidden)?)?)?;
-        let r = TOKEN_STRIDE as i32 * self.config.upscale_factor;
-        let (h, w) = (h as i32, w as i32);
-        let residual = pixels
-            .reshape(&[b, h, w, 3, r, r])?
-            .transpose_axes(&[0, 1, 4, 2, 5, 3])?
-            .reshape(&[b, h * r, w * r, 3])?;
-        Ok(bicubic_upsample_4x(lr_frame)?.as_dtype(self.dtype)?.add(&residual)?)
+        crate::kernels::reconstruct(lr_frame, &pixels)
     }
-}
-
-/// PyTorch's cubic convolution weights (A = -0.75) for a source offset `t` in [0, 1).
-fn cubic_weights(t: f32) -> [f32; 4] {
-    const A: f32 = -0.75;
-    let near = |x: f32| ((A + 2.0) * x - (A + 3.0)) * x * x + 1.0;
-    let far = |x: f32| ((A * x - 5.0 * A) * x + 8.0 * A) * x - 4.0 * A;
-    [far(t + 1.0), near(t), near(1.0 - t), far(2.0 - t)]
-}
-
-/// `F.interpolate(scale_factor=4, mode="bicubic", align_corners=False)` on `[B, H, W, C]`,
-/// in float32. Output pixel `4i + k` samples source `i + (2k - 3) / 8` with clamped taps.
-fn bicubic_upsample_4x(x: &Array) -> Result<Array> {
-    let rows = upsample_axis1(&x.as_dtype(Dtype::Float32)?)?;
-    let columns = upsample_axis1(&rows.transpose_axes(&[0, 2, 1, 3])?)?;
-    Ok(columns.transpose_axes(&[0, 2, 1, 3])?)
-}
-
-fn upsample_axis1(x: &Array) -> Result<Array> {
-    let n = x.shape()[1];
-    let first = x.index((.., 0..1));
-    let last = x.index((.., n - 1..n));
-    let padded = ops::concatenate(&[&first, &first, x, &last, &last], 1)?;
-    // Taps i-2..=i+2 of every source pixel i.
-    let taps: Vec<Array> = (0..5).map(|d| padded.index((.., d..d + n))).collect();
-    // (first tap, offset t) for output phases k = 0..4.
-    let phases = [(0, 0.625), (0, 0.875), (1, 0.125), (1, 0.375)];
-    let outputs = phases
-        .iter()
-        .map(|&(first_tap, t)| -> Result<Array> {
-            let mut sum = Array::from_f32(0.0);
-            for (j, weight) in cubic_weights(t).into_iter().enumerate() {
-                sum = sum.add(&taps[first_tap + j].multiply(Array::from_f32(weight))?)?;
-            }
-            Ok(sum)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut shape = x.shape().to_vec();
-    shape[1] *= 4;
-    Ok(ops::stack(&outputs, 2)?.reshape(&shape)?)
 }

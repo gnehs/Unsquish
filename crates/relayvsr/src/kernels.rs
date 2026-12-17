@@ -38,12 +38,12 @@ const GELU_TANH: &str = r#"
 "#;
 
 /// Run an elementwise-style kernel over `threads` threads in groups of `group`, producing
-/// one output shaped and typed like `output`.
+/// one output of the given shape and dtype.
 fn launch(
     name: &str,
     inputs: &[(&str, &Array)],
     source: &str,
-    output: &Array,
+    (shape, dtype): (&[i32], Dtype),
     args: Vec<(&str, TemplateArg)>,
     (threads, group): (i32, i32),
 ) -> Result<Array> {
@@ -57,7 +57,7 @@ fn launch(
     )?;
     let template_args = args.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
     let options = MetalKernelApplyOptions { template_args, ..Default::default() };
-    let spec = MetalKernelOutput { shape: output.shape().to_vec(), dtype: output.dtype() };
+    let spec = MetalKernelOutput { shape: shape.to_vec(), dtype };
     let grid = ((threads + group - 1) / group * group, 1, 1);
     // SAFETY: each caller checks the input shapes against the template arguments, and every
     // kernel bounds-checks its thread index against them, writing each output element once.
@@ -83,14 +83,14 @@ pub fn rotary(x: &Array, cos: &Array, sin: &Array) -> Result<Array> {
         ("HEADS", int(heads)),
         ("D", int(dim)),
     ];
-    launch("wan_rotary", &[("x", x), ("cos", cos), ("sin", sin)], ROTARY, x, args, (pairs, THREADGROUP))
+    launch("wan_rotary", &[("x", x), ("cos", cos), ("sin", sin)], ROTARY, (x.shape(), x.dtype()), args, (pairs, THREADGROUP))
 }
 
 /// Tanh-approximated GELU, computed in float32 and returned in `x`'s dtype.
 pub fn gelu_tanh(x: &Array) -> Result<Array> {
     let count = x.size() as i32;
     let args = vec![("T", TemplateArg::Dtype(x.dtype())), ("COUNT", TemplateArg::Int(count))];
-    launch("gelu_tanh", &[("x", x)], GELU_TANH, x, args, (count, THREADGROUP))
+    launch("gelu_tanh", &[("x", x)], GELU_TANH, (x.shape(), x.dtype()), args, (count, THREADGROUP))
 }
 
 /// Threads per row of the row-wise layer norm.
@@ -194,7 +194,7 @@ pub fn layer_norm(x: &Array, eps: f32, affine: Option<(&Array, &Array)>, modulat
         ("MOD_ROWS", TemplateArg::Bool(mod_rows)),
     ];
     let inputs = [("x", x), ("eps", &eps), ("weight", &weight), ("bias", &bias), ("scale", &scale), ("shift", &shift)];
-    launch("layer_norm_modulate", &inputs, LAYER_NORM, x, args, (rows * NORM_THREADS, NORM_THREADS))
+    launch("layer_norm_modulate", &inputs, LAYER_NORM, (x.shape(), x.dtype()), args, (rows * NORM_THREADS, NORM_THREADS))
 }
 
 /// `h + y * gate` in float32, returned in `h`'s dtype; `gate` is float32, one `D`-vector or
@@ -211,5 +211,120 @@ pub fn gated_residual(h: &Array, y: &Array, gate: &Array) -> Result<Array> {
         ("D", TemplateArg::Int(dim)),
         ("GATE_ROWS", TemplateArg::Bool(per_row(gate, count / dim, dim, "gate")?)),
     ];
-    launch("gated_residual", &[("h", h), ("y", y), ("gate", gate)], GATED_RESIDUAL, h, args, (count, THREADGROUP))
+    launch("gated_residual", &[("h", h), ("y", y), ("gate", gate)], GATED_RESIDUAL, (h.shape(), h.dtype()), args, (count, THREADGROUP))
+}
+
+/// Flash's rotary embedding of `x` `[B, heads, tokens, 64]` with per-pair tables
+/// `[tokens, 32]` in `x`'s dtype. Every product and sum is rounded to `T`, as PyTorch
+/// computes it in the model dtype.
+const PLANE_ROTARY: &str = r#"
+    const uint pair = thread_position_in_grid.x;
+    if (pair >= PAIRS) return;
+    const uint token = (pair / 32) % TOKENS;
+    const uint channel = token * 32 + pair % 32;
+    const float e = float(x[2 * pair]);
+    const float o = float(x[2 * pair + 1]);
+    const float c = float(cos[channel]);
+    const float s = float(sin[channel]);
+    out[2 * pair] = T(float(T(e * c)) - float(T(o * s)));
+    out[2 * pair + 1] = T(float(T(e * s)) + float(T(o * c)));
+"#;
+
+/// SwiGLU of `[..., 2 * H]` gate/up halves to `[..., H]`: `silu(gate) * up`, rounding
+/// the activation to `T` before the product like PyTorch's half-precision ops.
+const SWIGLU: &str = r#"
+    const uint i = thread_position_in_grid.x;
+    if (i >= COUNT) return;
+    const uint row = i / H;
+    const uint c = i % H;
+    const float g = float(x[row * 2 * H + c]);
+    const float u = float(x[row * 2 * H + H + c]);
+    out[i] = T(float(T(g / (1.0f + metal::precise::exp(-g)))) * u);
+"#;
+
+/// Flash's output: `F.interpolate(lr, scale_factor=4, mode="bicubic")` in float32, cast
+/// to `T`, plus the residual pixels `[B, h*w, 3*R*R]` shuffled to `[B, h*R, w*R, 3]`.
+/// Output pixel `4i + k` samples source `i + (2k - 3) / 8` with clamped taps.
+const RECONSTRUCT: &str = r#"
+    const uint index = thread_position_in_grid.x;
+    if (index >= COUNT) return;
+    const int OW = 4 * W;
+    const int c = index % 3;
+    const int ox = (index / 3) % OW;
+    const int oy = (index / (3 * OW)) % (4 * H);
+    const int b = index / (3 * OW * 4 * H);
+    // Taps start at i - 2 for phases 0, 1 and at i - 1 for phases 2, 3.
+    const float A = -0.75f;
+    float wy[4], wx[4];
+    for (int axis = 0; axis < 2; axis++) {
+        thread float* w = axis == 0 ? wy : wx;
+        const int phase = (axis == 0 ? oy : ox) % 4;
+        const float t = float((2 * phase + 5) & 7) / 8.0f;
+        const float near0 = t, near1 = 1.0f - t, far0 = t + 1.0f, far1 = 2.0f - t;
+        w[0] = ((A * far0 - 5.0f * A) * far0 + 8.0f * A) * far0 - 4.0f * A;
+        w[1] = ((A + 2.0f) * near0 - (A + 3.0f)) * near0 * near0 + 1.0f;
+        w[2] = ((A + 2.0f) * near1 - (A + 3.0f)) * near1 * near1 + 1.0f;
+        w[3] = ((A * far1 - 5.0f * A) * far1 + 8.0f * A) * far1 - 4.0f * A;
+    }
+    const int y0 = oy / 4 - (oy % 4 < 2 ? 2 : 1);
+    const int x0 = ox / 4 - (ox % 4 < 2 ? 2 : 1);
+    const device T* src = lr + b * H * W * 3;
+    float sum = 0.0f;
+    for (int a = 0; a < 4; a++) {
+        const int y = metal::clamp(y0 + a, 0, H - 1);
+        float row = 0.0f;
+        for (int k = 0; k < 4; k++) {
+            const int x = metal::clamp(x0 + k, 0, W - 1);
+            row += wx[k] * float(src[(y * W + x) * 3 + c]);
+        }
+        sum += wy[a] * row;
+    }
+    const int h = H / 4, w = W / 4;
+    const int token = (oy / R) * w + ox / R;
+    const float residual = float(pixels[((b * h * w + token) * 3 + c) * R * R + (oy % R) * R + ox % R]);
+    out[index] = T(float(T(sum)) + residual);
+"#;
+
+/// Rotate `x` `[B, heads, tokens, 64]` by Flash's plane tables `[tokens, 32]`.
+pub fn plane_rotary(x: &Array, cos: &Array, sin: &Array) -> Result<Array> {
+    let &[b, heads, tokens, 64] = x.shape() else {
+        return Err(Error::Shape("plane rotary input must be [B, heads, tokens, 64]".into()));
+    };
+    if cos.shape() != [tokens, 32] || sin.shape() != [tokens, 32] || cos.dtype() != x.dtype() || sin.dtype() != x.dtype() {
+        return Err(Error::Shape("plane rotary tables must be [tokens, 32] in the input dtype".into()));
+    }
+    let pairs = b * heads * tokens * 32;
+    let args = vec![("T", TemplateArg::Dtype(x.dtype())), ("PAIRS", TemplateArg::Int(pairs)), ("TOKENS", TemplateArg::Int(tokens))];
+    launch("plane_rotary", &[("x", x), ("cos", cos), ("sin", sin)], PLANE_ROTARY, (x.shape(), x.dtype()), args, (pairs, THREADGROUP))
+}
+
+/// `silu(gate) * up` of the two halves of `x`'s last axis.
+pub fn swiglu(x: &Array) -> Result<Array> {
+    let mut shape = x.shape().to_vec();
+    let last = shape.last_mut().unwrap();
+    if *last % 2 != 0 {
+        return Err(Error::Shape("SwiGLU input must have an even width".into()));
+    }
+    *last /= 2;
+    let h = *last;
+    let count = shape.iter().product::<i32>();
+    let args = vec![("T", TemplateArg::Dtype(x.dtype())), ("COUNT", TemplateArg::Int(count)), ("H", TemplateArg::Int(h))];
+    launch("swiglu", &[("x", x)], SWIGLU, (&shape, x.dtype()), args, (count, THREADGROUP))
+}
+
+/// Bicubic 4x upsample of `lr` `[B, H, W, 3]` plus the pixel-shuffled `pixels`
+/// `[B, (H/4)*(W/4), 3*R*R]` with `R = 16`, in `lr`'s dtype: `[B, 4H, 4W, 3]`.
+pub fn reconstruct(lr: &Array, pixels: &Array) -> Result<Array> {
+    const R: i32 = 16;
+    let &[b, h, w, 3] = lr.shape() else {
+        return Err(Error::Shape("LR frame must be [B, H, W, 3]".into()));
+    };
+    if h % 4 != 0 || w % 4 != 0 || pixels.shape() != [b, (h / 4) * (w / 4), 3 * R * R] || pixels.dtype() != lr.dtype() {
+        return Err(Error::Shape("residual pixels must be [B, H/4 * W/4, 768] in the LR dtype".into()));
+    }
+    let shape = [b, 4 * h, 4 * w, 3];
+    let count = shape.iter().product::<i32>();
+    let int = TemplateArg::Int;
+    let args = vec![("T", TemplateArg::Dtype(lr.dtype())), ("COUNT", int(count)), ("H", int(h)), ("W", int(w)), ("R", int(R))];
+    launch("flash_reconstruct", &[("lr", lr), ("pixels", pixels)], RECONSTRUCT, (&shape, lr.dtype()), args, (count, THREADGROUP))
 }
