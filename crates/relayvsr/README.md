@@ -23,9 +23,10 @@ One Wan keyframe at 540p (token grid 68x120) with a full four-frame cache, on an
 |---|---|
 | PyTorch 2.14.1 MPS, tiled SDPA | 10.3 |
 | Rust, tiled SDPA (the algorithm `inference/` uses) | 10.1 |
-| Rust, fused kernel | 6.8 to 7.1 (two runs) |
+| Rust, fused attention kernel | 6.8 to 7.1 (two runs) |
+| Rust, fused attention, RoPE and GELU kernels | 4.7 to 5.1 (four runs) |
 
-The rest of the model runs at the same speed in both frameworks; the gain is the attention kernel. Other programs were using the GPU during these runs, so expect a few percent of noise.
+Of one 151 ms block, matrix multiplications take about 97 ms at 20 to 30 TFLOPS, near what MLX reaches on this GPU in bf16; the window kernel takes 24 ms, and the remaining elementwise work 28 ms. MLX's quantized matmuls dequantize to bf16 before multiplying, so int8 or 4-bit weights do not make these shapes faster. `examples/wan_profile.rs` prints this breakdown. Other programs were using the GPU during these runs, so expect a few percent of noise.
 
 One Flash frame at 540p (token grid 136x240), median of the frames of one window after the first:
 
@@ -41,9 +42,9 @@ The whole pipeline on the 80-frame 960x540 clip `inference/clips/demo_540p_5s.mp
 | Implementation | Total | Peak GPU memory |
 |---|---|---|
 | PyTorch 2.14.1 MPS | 240 s | 27.3 GiB |
-| Rust | 93.9 s | 23.4 GiB |
+| Rust | 76.9 s | 22.9 GiB |
 
-A short clip pays for more keyframes per frame: 80 frames need 7 Wan keyframes. A long video needs one per 15 frames, so expect about 0.9 s per 540p frame (an estimate from the per-keyframe and per-frame times above, not measured).
+A short clip pays for more keyframes per frame: 80 frames need 7 Wan keyframes. A long video needs one per 15 frames, so expect about 0.75 s per 540p frame (an estimate from the per-keyframe and per-frame times above, not measured).
 
 ```bash
 cargo run -p relayvsr --release --example wan_bench -- 540 960 8
