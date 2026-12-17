@@ -50,7 +50,7 @@ empty.drop:
   zh-Hant: "放開以加入佇列"
 empty.body:
   en: "RelayVSR upscales videos and images ×2 or ×4 and restores their detail. Each result is saved beside its original, and files added together run one after another."
-  zh-Hant: "RelayVSR 會把影片和圖片放大 2 倍或 4 倍，補回細節。輸出存在原檔旁，可以一次加入多個檔案依序處理。"
+  zh-Hant: "RelayVSR 會把影片和圖片放大 2 倍或 4 倍，補回細節。輸出存放在原檔旁，可以一次加入多個檔案，依序處理。"
 empty.choose:
   en: "Choose Files…"
   zh-Hant: "選擇檔案…"
@@ -92,10 +92,10 @@ job.loading:
   zh-Hant: "載入模型中…"
 job.running:
   en: "%{done} of %{total} · %{fps} · %{time} left"
-  zh-Hant: "%{done} / %{total} 幀 · %{fps} · 剩 %{time}"
+  zh-Hant: "%{done} / %{total} 影格 · %{fps} · 剩 %{time}"
 job.done:
   en: "Done · %{frames} frames in %{time}"
-  zh-Hant: "完成 · %{frames} 幀，用時 %{time}"
+  zh-Hant: "完成 · %{frames} 影格，用時 %{time}"
 job.failed:
   en: "Failed: %{message}"
   zh-Hant: "失敗：%{message}"
@@ -104,10 +104,10 @@ job.cancelled:
   zh-Hant: "已取消"
 job.frames:
   en: "%{count} frames"
-  zh-Hant: "%{count} 幀"
+  zh-Hant: "%{count} 影格"
 live.frame:
   en: "Frame %{frame}"
-  zh-Hant: "第 %{frame} 幀"
+  zh-Hant: "第 %{frame} 影格"
 live.hold:
   en: "Hold Frame"
   zh-Hant: "暫停更新"
@@ -122,7 +122,7 @@ live.queued:
   zh-Hant: "排隊中，開始處理後會顯示即時預覽"
 live.waiting:
   en: "Waiting for the first frame…"
-  zh-Hant: "等待第一幀…"
+  zh-Hant: "等待第一個影格…"
 live.none:
   en: "No preview"
   zh-Hant: "沒有預覽"
@@ -149,7 +149,7 @@ model.needTitle:
   zh-Hant: "需要下載 ×%{scale} 模型"
 model.needBody:
   en: "×%{scale} tasks need the RelayVSR ×%{scale} model (%{size}). It downloads once from Hugging Face and stays on this Mac. You can add tasks meanwhile."
-  zh-Hant: "×%{scale} 任務需要 RelayVSR ×%{scale} 模型（%{size}），從 Hugging Face 下載一次後存在本機。任務可以先加入。"
+  zh-Hant: "×%{scale} 任務需要 RelayVSR ×%{scale} 模型（%{size}），從 Hugging Face 下載一次後存放在本機。任務可以先加入。"
 model.downloadingTitle:
   en: "Downloading the model"
   zh-Hant: "正在下載模型"
@@ -362,7 +362,7 @@ settings.decoderDetail:
   zh-Hant: "讀取原始影片的方式"
 settings.outputFooter:
   en: "Results are saved beside the original with .x2 or .x4 added, keeping the original audio."
-  zh-Hant: "輸出存在原檔旁，檔名加上 .x2 或 .x4，並保留原本的音訊。"
+  zh-Hant: "輸出存放在原檔旁，檔名加上 .x2 或 .x4，並保留原本的音訊。"
 toolbar.add:
   en: "Add"
   zh-Hant: "加入"
@@ -383,7 +383,7 @@ live.image:
   zh-Hant: "正在放大圖片…"
 job.imageTooLarge:
   en: "Too large for this Mac's memory: it needs about %{needed} GB of %{installed} GB. Try ×2, or an image under %{fits} megapixels."
-  zh-Hant: "超出這台 Mac 的記憶體：需要約 %{needed} GB，本機只有 %{installed} GB。可以改用 ×2，或縮到 %{fits} 百萬像素以下。"
+  zh-Hant: "超出這台 Mac 的記憶體：需要約 %{needed} GB，但只有 %{installed} GB。可以改用 ×2，或縮到 %{fits} 百萬像素以下。"
 job.memoryTight:
   en: "This image needs about %{needed} GB of memory and this Mac has %{installed} GB, so it runs slower and moves other apps into swap."
   zh-Hant: "這張圖片需要約 %{needed} GB 記憶體，本機有 %{installed} GB，所以會跑得比較慢，其他 App 也會被移到 swap。"
