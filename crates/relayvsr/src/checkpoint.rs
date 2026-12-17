@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use mlx_rs::Array;
+use mlx_rs::{Array, Dtype};
+use serde::de::DeserializeOwned;
 
-use crate::config::WanConfig;
+use crate::config::{FlashConfig, WanConfig};
 use crate::error::{Error, Result};
 
 /// Tensors of one safetensors file, consumed by name as modules are built.
@@ -47,12 +48,30 @@ impl Checkpoint {
     }
 
     pub fn wan_config(&self) -> Result<WanConfig> {
-        if self.metadata("format") != Some("refvsr-wan-v1") {
-            return Err(Error::Checkpoint("not a RelayVSR Wan checkpoint".into()));
+        self.config("refvsr-wan-v1")
+    }
+
+    pub fn flash_config(&self) -> Result<FlashConfig> {
+        self.config("refvsr-flash-v1")
+    }
+
+    fn config<T: DeserializeOwned>(&self, format: &str) -> Result<T> {
+        if self.metadata("format") != Some(format) {
+            return Err(Error::Checkpoint(format!("not a {format} checkpoint")));
         }
         let config = self
             .metadata("config")
             .ok_or_else(|| Error::Checkpoint("missing config metadata".into()))?;
         Ok(serde_json::from_str(config)?)
+    }
+
+    /// Convert every floating-point tensor to `dtype`, as PyTorch's `module.to(dtype)` does.
+    pub fn cast_floats(&mut self, dtype: Dtype) -> Result<()> {
+        for tensor in self.tensors.values_mut() {
+            if tensor.dtype().is_float() {
+                *tensor = tensor.as_dtype(dtype)?;
+            }
+        }
+        Ok(())
     }
 }

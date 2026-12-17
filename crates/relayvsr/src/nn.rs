@@ -18,6 +18,11 @@ impl Linear {
         Ok(Self { weight_t: weight.t(), bias: Some(bias) })
     }
 
+    pub fn load_without_bias(ckpt: &mut Checkpoint, prefix: &str, input: i32, output: i32) -> Result<Self> {
+        let weight = ckpt.take_shaped(&format!("{prefix}.weight"), &[output, input])?;
+        Ok(Self { weight_t: weight.t(), bias: None })
+    }
+
     pub fn forward(&self, x: &Array) -> Result<Array> {
         Ok(match &self.bias {
             Some(bias) => ops::addmm(bias, x, &self.weight_t, None, None)?,

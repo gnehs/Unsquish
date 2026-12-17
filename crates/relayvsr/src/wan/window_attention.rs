@@ -7,9 +7,8 @@ use mlx_rs::fast::{
 use mlx_rs::Array;
 
 use crate::error::{Error, Result};
+use crate::kernels::{HEADER, WAN_SPATIAL_ATTENTION};
 
-const HEADER: &str = include_str!("../../../../kernels/metal/local_attention.h");
-const SOURCE: &str = include_str!("../../../../kernels/metal/wan_spatial_attention.metal");
 
 /// Queries per simdgroup (rows x columns) and simdgroups per threadgroup, from the
 /// kernel's tile sweep at 540p.
@@ -46,7 +45,7 @@ impl WindowPlan {
             "wan_spatial_attention",
             &["q", "k", "v"],
             &["out"],
-            SOURCE,
+            WAN_SPATIAL_ATTENTION,
             MetalKernelOptions { header: HEADER.into(), ensure_row_contiguous: true, ..Default::default() },
         )?;
         let int = |name: &str, value: usize| (name.to_owned(), TemplateArg::Int(value as i32));
