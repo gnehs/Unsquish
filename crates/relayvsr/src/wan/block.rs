@@ -8,6 +8,7 @@ use mlx_rs::{fast, Array, Dtype};
 use crate::checkpoint::Checkpoint;
 use crate::config::WanConfig;
 use crate::error::Result;
+use crate::kernels::gated_residual;
 use crate::nn::{gelu_tanh, Fp32LayerNorm, Linear, RmsNorm};
 use crate::wan::cache::SelfAttentionCache;
 use crate::wan::rope::apply_rotary;
@@ -124,18 +125,14 @@ impl WanBlock {
         cache: &mut SelfAttentionCache,
         cross_kv: &(Array, Array),
     ) -> Result<Array> {
-        let dtype = hidden.dtype();
         let modulation = self.scale_shift_table.expand_dims(0)?.add(&temb.as_dtype(Dtype::Float32)?)?;
         let parts = modulation.split_equal(6, 2)?;
         let part = |i: usize| parts[i].squeeze_axes(&[2]);
         let (shift, scale, gate) = (part(0)?, part(1)?, part(2)?);
         let (c_shift, c_scale, c_gate) = (part(3)?, part(4)?, part(5)?);
-        let modulate = |x: Array, scale: &Array, shift: &Array| -> Result<Array> {
-            Ok(x.multiply(&scale.add(Array::from_f32(1.0))?)?.add(shift)?.as_dtype(dtype)?)
-        };
 
         // Self-attention over this frame and the cached keyframes.
-        let x = modulate(self.norm1.forward(hidden)?, &scale, &shift)?;
+        let x = self.norm1.forward_modulated(hidden, Some((&scale, &shift)))?;
         let query = self.attn1.query(&x)?;
         let (key, value) = self.attn1.key_value(&x)?;
         let (key, value) = cache.update(key, value)?;
@@ -146,21 +143,20 @@ impl WanBlock {
             None => dense_attention(&query, &key, &value)?,
         };
         let attended = self.attn1.to_out.forward(&Attention::merge_heads(&attended)?)?;
-        let hidden = hidden.as_dtype(Dtype::Float32)?.add(&attended.multiply(&gate)?)?.as_dtype(dtype)?;
+        let hidden = gated_residual(hidden, &attended, &gate)?;
 
         // Cross-attention to the prompt.
         let x = match &self.norm2 {
-            Some(norm) => norm.forward(&hidden)?.as_dtype(dtype)?,
+            Some(norm) => norm.forward_modulated(&hidden, None)?,
             None => hidden.clone(),
         };
         let attended = dense_attention(&self.attn2.query(&x)?, &cross_kv.0, &cross_kv.1)?;
         let hidden = hidden.add(&self.attn2.to_out.forward(&Attention::merge_heads(&attended)?)?)?;
 
         // Feed-forward with tanh GELU.
-        let x = modulate(self.norm3.forward(&hidden)?, &c_scale, &c_shift)?;
+        let x = self.norm3.forward_modulated(&hidden, Some((&c_scale, &c_shift)))?;
         let inner = gelu_tanh(&self.ffn_in.forward(&x)?)?;
-        let out = self.ffn_out.forward(&inner)?.as_dtype(Dtype::Float32)?;
-        Ok(hidden.as_dtype(Dtype::Float32)?.add(&out.multiply(&c_gate)?)?.as_dtype(dtype)?)
+        gated_residual(&hidden, &self.ffn_out.forward(&inner)?, &c_gate)
     }
 }
 

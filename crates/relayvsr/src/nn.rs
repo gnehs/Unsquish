@@ -64,6 +64,13 @@ impl Fp32LayerNorm {
         Ok(Self { affine: Some((weight, bias)), eps })
     }
 
+    /// Normalize, then apply `y * (1 + scale) + shift` if given, all in float32, and return
+    /// `x`'s dtype: one fused kernel.
+    pub fn forward_modulated(&self, x: &Array, modulation: Option<(&Array, &Array)>) -> Result<Array> {
+        let affine = self.affine.as_ref().map(|(w, b)| (w, b));
+        crate::kernels::layer_norm(x, self.eps, affine, modulation)
+    }
+
     pub fn forward(&self, x: &Array) -> Result<Array> {
         let x = x.as_dtype(Dtype::Float32)?;
         let (weight, bias) = match &self.affine {

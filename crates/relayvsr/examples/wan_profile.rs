@@ -99,10 +99,11 @@ fn main() {
         let v: Vec<&Array> = slots.iter().map(|s| &s.1).collect();
         ops::concatenate(&k, 1).unwrap().add(ops::concatenate(&v, 1).unwrap()).unwrap()
     });
-    time("layer norm f32 + modulate + cast", || {
-        let x = fast::layer_norm(hidden.as_dtype(Dtype::Float32).unwrap(), None, None, 1e-6).unwrap();
-        x.multiply(temb.index_axis(1)).unwrap().add(temb.index_axis(0)).unwrap().as_dtype(Dtype::Bfloat16).unwrap()
+    let (scale, shift) = (temb.index_axis(1), temb.index_axis(0));
+    time("layer norm + modulate (fused)", || {
+        relayvsr::kernels::layer_norm(&hidden, 1e-6, None, Some((&scale, &shift))).unwrap()
     });
+    time("gated residual (fused)", || relayvsr::kernels::gated_residual(&hidden, &hidden, &scale).unwrap());
     time("gelu tanh on ffn hidden (f32)", || relayvsr::nn::gelu_tanh(&x_ffn).unwrap());
     time("rms norm on q", || fast::rms_norm(&x, None, 1e-6).unwrap());
 
