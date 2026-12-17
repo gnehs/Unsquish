@@ -65,12 +65,12 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 
 | Option | Meaning |
 |---|---|
-| `--scale 2\|4` | Output size. 2 runs the native 2x model when `wan_x2.safetensors` and `flash_x2.safetensors` are in the weights folder, and otherwise halves the 4x model's output with Lanczos. Default 4. |
+| `--scale 2\|4` | Output size, and the model that makes it: 2 runs the native 2x model and fails if its files are not in the weights folder. Default 4. |
 | `--encoder x264\|h264-videotoolbox\|hevc-videotoolbox` | libx264 at CRF 18 (default), or Apple's hardware encoders at constant quality 75. On the 540p demo's 4K output HEVC at quality 75 is 49 dB from the frames against 51 dB for x264, at two thirds of the size. |
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
 | `--seed N` | Wan noise seed. Default 42. |
 | `--start-frame N`, `--max-frames N` | Upscale part of the input. |
-| `--weights DIR` | Folder with `wan.safetensors` and `flash.safetensors`, and optionally the 2x model's `wan_x2.safetensors` and `flash_x2.safetensors`. Default `inference/weights`. |
+| `--weights DIR` | Folder with the 4x model's `wan.safetensors` and `flash.safetensors` and the 2x model's `wan_x2.safetensors` and `flash_x2.safetensors`; only the files for the scale asked for need to be there. Default `inference/weights`. |
 | `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, or `error` before a non-zero exit. |
 | `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
 

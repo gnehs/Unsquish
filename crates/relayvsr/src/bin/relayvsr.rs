@@ -41,8 +41,7 @@ struct Args {
     seed: u64,
     start_frame: usize,
     max_frames: Option<usize>,
-    /// Output size over input size. 2 runs the native 2x model when its weights are present,
-    /// and otherwise halves the 4x model's output.
+    /// Output size over input size, and the model that makes it: each scale has its own.
     scale: usize,
     encoder: Encoder,
     decoder: Decoder,
@@ -198,9 +197,9 @@ impl Previews {
 
 /// Peak memory footprint of upscaling one image, in GiB: a line through runs at 1920x1080 and
 /// 2560x1440 on an M5 Pro (20.4 and 27.4 GiB on the 2x model, 34.1 and 49.4 GiB on the 4x).
-fn image_footprint_gib(model_scale: usize, width: usize, height: usize) -> f64 {
+fn image_footprint_gib(scale: usize, width: usize, height: usize) -> f64 {
     let megapixels = (width * height) as f64 / 1e6;
-    match model_scale {
+    match scale {
         2 => 11.0 + 4.5 * megapixels,
         _ => 14.6 + 9.4 * megapixels,
     }
@@ -213,16 +212,16 @@ struct ImageTooLarge {
     needed_gb: f64,
     installed_gb: f64,
     fits_megapixels: f64,
-    model_scale: usize,
+    scale: usize,
     size: (usize, usize),
 }
 
 impl std::fmt::Display for ImageTooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let Self { needed_gb, installed_gb, fits_megapixels, model_scale, size: (w, h) } = self;
+        let Self { needed_gb, installed_gb, fits_megapixels, scale, size: (w, h) } = self;
         write!(
             f,
-            "a {w}x{h} image needs about {needed_gb:.0} GB of memory on the {model_scale}x model, more than this Mac's \
+            "a {w}x{h} image needs about {needed_gb:.0} GB of memory on the {scale}x model, more than this Mac's \
 {installed_gb:.0} GB allows; images up to about {fits_megapixels:.1} megapixels fit"
         )
     }
@@ -232,7 +231,7 @@ impl std::error::Error for ImageTooLarge {}
 
 /// Refuse an image that would need more than 80% of this Mac's memory, which would swap or
 /// be killed partway, and say how large an image fits.
-fn check_image_memory(model_scale: usize, width: usize, height: usize) -> Result<(), ImageTooLarge> {
+fn check_image_memory(scale: usize, width: usize, height: usize) -> Result<(), ImageTooLarge> {
     let installed = Command::new("sysctl")
         .args(["-n", "hw.memsize"])
         .output()
@@ -240,12 +239,12 @@ fn check_image_memory(model_scale: usize, width: usize, height: usize) -> Result
         .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
         .map(|bytes| bytes / (1u64 << 30) as f64);
     let Some(installed) = installed else { return Ok(()) };
-    let (needed, budget) = (image_footprint_gib(model_scale, width, height), 0.8 * installed);
+    let (needed, budget) = (image_footprint_gib(scale, width, height), 0.8 * installed);
     if needed <= budget {
         return Ok(());
     }
-    let fits = (budget - image_footprint_gib(model_scale, 0, 0)) / (image_footprint_gib(model_scale, 1000, 1000) - image_footprint_gib(model_scale, 0, 0));
-    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, model_scale, size: (width, height) })
+    let fits = (budget - image_footprint_gib(scale, 0, 0)) / (image_footprint_gib(scale, 1000, 1000) - image_footprint_gib(scale, 0, 0));
+    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, scale, size: (width, height) })
 }
 
 /// Where the upscaled frames go: an MP4, or one image.
@@ -282,13 +281,15 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         (n, max) => n.or(max),
     };
     let scale = args.scale;
-    // The weights folder holds `wan.safetensors` and `flash.safetensors` (4x), and optionally
-    // `wan_x2.safetensors` and `flash_x2.safetensors` (native 2x).
-    let native_x2 = ["wan_x2", "flash_x2"].map(|name| args.weights.join(format!("{name}.safetensors")));
-    let suffix = if scale == 2 && native_x2.iter().all(|path| path.exists()) { "_x2" } else { "" };
-    let model_scale = if suffix.is_empty() { 4 } else { 2 };
+    // The weights folder holds `wan.safetensors` and `flash.safetensors` (4x) and
+    // `wan_x2.safetensors` and `flash_x2.safetensors` (2x). Each scale runs only its own model.
+    let suffix = if scale == 2 { "_x2" } else { "" };
+    let [wan_path, flash_path] = ["wan", "flash"].map(|name| args.weights.join(format!("{name}{suffix}.safetensors")));
+    if let Some(missing) = [&wan_path, &flash_path].into_iter().find(|path| !path.exists()) {
+        return Err(format!("the {scale}x model is not installed: {} is missing", missing.display()).into());
+    }
     if image.is_some() {
-        check_image_memory(model_scale, info.width, info.height)?;
+        check_image_memory(scale, info.width, info.height)?;
     }
     reporter.event(
         json!({
@@ -298,23 +299,21 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             "height": info.height,
             "output_width": scale * info.width,
             "output_height": scale * info.height,
-            "model_scale": model_scale,
             "fps": info.fps,
             "output": args.output,
             "image": image.is_some(),
         }),
         || format!("{}x{} at {} fps, {} frames", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string())),
     );
-    let wan = WanModel::load(&mut Checkpoint::open(args.weights.join(format!("wan{suffix}.safetensors")))?)?;
-    let flash = FlashModel::load(&mut Checkpoint::open(args.weights.join(format!("flash{suffix}.safetensors")))?, Dtype::Bfloat16)?;
+    let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
+    let flash = FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?;
     let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed)?;
 
-    let frame = (model_scale * info.width, model_scale * info.height);
     let size = (scale * info.width, scale * info.height);
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
         Some(image) => {
             let alpha = image.alpha.then_some(args.input.as_path());
-            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(ImageWriter::create(&args.output, frame, size, alpha)?))
+            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(ImageWriter::create(&args.output, size, alpha)?))
         }
         None => {
             let frames = FrameReader::open(&args.input, &info, args.decoder)?
@@ -326,7 +325,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
                 start_seconds: args.start_frame as f64 / info.fps,
                 duration_seconds: args.max_frames.map(|n| n as f64 / info.fps),
             });
-            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, frame, size, &info.frame_rate, audio, args.encoder)?))
+            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, size, &info.frame_rate, audio, args.encoder)?))
         }
     };
     let mut previews = match &args.preview_dir {
@@ -340,7 +339,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
                 written: Arc::default(),
                 reporter: reporter.clone(),
                 input_size: (info.width, info.height),
-                scale: model_scale,
+                scale,
             })
         }
         None => None,

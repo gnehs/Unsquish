@@ -207,17 +207,15 @@ pub struct FrameWriter {
 }
 
 impl FrameWriter {
-    /// Frames of `frame` size (width, height) are written at `size`, resized with Lanczos
-    /// when the two differ.
+    /// Frames of `size` (width, height).
     pub fn create(
         output: &Path,
-        frame: (usize, usize),
         size: (usize, usize),
         frame_rate: &str,
         audio: Option<AudioSource>,
         encoder: Encoder,
     ) -> Result<Self> {
-        let (width, height) = frame;
+        let (width, height) = size;
         let partial = output.with_extension("partial.mp4");
         let mut command = Command::new("ffmpeg");
         command
@@ -235,11 +233,8 @@ impl FrameWriter {
                 .args(["-c:a", if MP4_AUDIO.contains(&audio.codec) { "copy" } else { "aac" }]);
         }
         // 4:2:0 needs even dimensions, which a 2x or 4x upscale always has.
-        if !size.0.is_multiple_of(2) || !size.1.is_multiple_of(2) {
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(Error::Video("output size must be even".into()));
-        }
-        if size != frame {
-            command.args(["-vf", &format!("scale={}:{}:flags=lanczos", size.0, size.1)]);
         }
         let mut child = command
             .args(encoder.args())
@@ -367,7 +362,6 @@ pub fn read_image(path: &Path) -> Result<Image> {
 /// [`FrameWriter`], the file appears at its final path only once it is complete.
 pub struct ImageWriter {
     output: PathBuf,
-    frame: (usize, usize),
     size: (usize, usize),
     /// The source image, whose alpha channel is upscaled with Lanczos and put back.
     alpha_source: Option<PathBuf>,
@@ -375,18 +369,17 @@ pub struct ImageWriter {
 }
 
 impl ImageWriter {
-    /// A frame of `frame` size (width, height) is written at `size`, resized with Lanczos when
-    /// the two differ.
-    pub fn create(output: &Path, frame: (usize, usize), size: (usize, usize), alpha_source: Option<&Path>) -> Result<Self> {
+    /// One frame of `size` (width, height).
+    pub fn create(output: &Path, size: (usize, usize), alpha_source: Option<&Path>) -> Result<Self> {
         if !is_image(output) {
             return Err(Error::Video(format!("{} needs an image extension such as .png", output.display())));
         }
-        Ok(Self { output: output.to_owned(), frame, size, alpha_source: alpha_source.map(Path::to_owned), rgb: None })
+        Ok(Self { output: output.to_owned(), size, alpha_source: alpha_source.map(Path::to_owned), rgb: None })
     }
 
     pub fn write(&mut self, frame: Vec<u8>) -> Result<()> {
-        if frame.len() != self.frame.0 * self.frame.1 * 3 || self.rgb.is_some() {
-            return Err(Error::Video("an image takes one frame of the model's size".into()));
+        if frame.len() != self.size.0 * self.size.1 * 3 || self.rgb.is_some() {
+            return Err(Error::Video("an image takes one frame of the output size".into()));
         }
         self.rgb = Some(frame);
         Ok(())
@@ -401,18 +394,12 @@ impl ImageWriter {
         let mut command = Command::new("ffmpeg");
         command
             .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-            .args(["-s", &format!("{}x{}", self.frame.0, self.frame.1), "-i", "-"]);
-        let resize = format!("scale={w}:{h}:flags=lanczos");
-        match self.alpha_source.as_ref().filter(|_| !jpeg) {
-            Some(source) => {
-                command.arg("-i").arg(source).args([
-                    "-filter_complex",
-                    &format!("[0:v]{resize},format=rgba[c];[1:v]format=rgba,alphaextract,{resize}[a];[c][a]alphamerge"),
-                ]);
-            }
-            None => {
-                command.args(["-vf", &resize]);
-            }
+            .args(["-s", &format!("{w}x{h}"), "-i", "-"]);
+        if let Some(source) = self.alpha_source.as_ref().filter(|_| !jpeg) {
+            command.arg("-i").arg(source).args([
+                "-filter_complex",
+                &format!("[0:v]format=rgba[c];[1:v]format=rgba,alphaextract,scale={w}:{h}:flags=lanczos[a];[c][a]alphamerge"),
+            ]);
         }
         if jpeg {
             command.args(["-q:v", "2"]);
