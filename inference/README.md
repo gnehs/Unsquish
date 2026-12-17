@@ -21,6 +21,8 @@ Dependencies: torch 2.14.1 instead of upstream's 2.10. On an M5 Pro it was 3.5x 
 
 Peak memory stops growing once the Wan cache holds four keyframes.
 
+torch 2.15.0 measured the same as 2.14.1 (540p: 242 s; 360p: 30-33 s for both over alternating runs) with matching output, so the pin stays at 2.14.
+
 ## Run
 
 ```bash
