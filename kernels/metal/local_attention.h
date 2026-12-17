@@ -1,0 +1,240 @@
+// Shared core for the windowed attention kernels. Included as the `header` of
+// mx.fast.metal_kernel (Python) or mlx_rs::fast::metal_kernel (Rust).
+//
+// One simdgroup owns 16 queries (a TQH x TQW block of one image) and streams a
+// rectangle of keys in blocks of 32 through the M5 neural accelerators
+// (MetalPerformancePrimitives matmul2d 16x32x16), with an online softmax.
+// Keys are gathered per lane, so a rectangle never has to be contiguous.
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+
+using namespace metal;
+
+// Lane layout of a 16x16 cooperative fragment, as MLX's steel NAX code uses it:
+// each lane owns rows {row, row + 8} and columns {col .. col + 3}.
+inline short2 la_frag_coord(ushort lane) {
+  const short qid = lane >> 2;
+  const short row = (qid & 4) | ((lane >> 1) & 3);
+  const short col = ((qid & 2) | (lane & 1)) * 4;
+  return short2(col, row);
+}
+
+// c[16] (16x32, fp32) += a[8] (16x16) * b[16] (16x32, or its transpose 32x16).
+// relaxed_precision must stay true: with it false, fp32 operands take a
+// different cooperative-tensor layout and this lane mapping is wrong. With it
+// true, fp32 operands are rounded to roughly 10 mantissa bits.
+template <typename TA, typename TB, bool TRANSPOSE_B>
+inline void la_mma(thread float* c, thread const TA* a, thread const TB* b) {
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(
+      16, 32, 16, false, TRANSPOSE_B, true,
+      mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
+  auto ca = op.template get_left_input_cooperative_tensor<TA, TB, float>();
+  auto cb = op.template get_right_input_cooperative_tensor<TA, TB, float>();
+  auto cc = op.template get_destination_cooperative_tensor<
+      metal::remove_addrspace_t<decltype(ca)>,
+      metal::remove_addrspace_t<decltype(cb)>,
+      float>();
+#pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) {
+    ca[i] = a[i];
+  }
+#pragma clang loop unroll(full)
+  for (short i = 0; i < 16; i++) {
+    cb[i] = b[i];
+    cc[i] = c[i];
+  }
+  op.run(ca, cb, cc);
+#pragma clang loop unroll(full)
+  for (short i = 0; i < 16; i++) {
+    c[i] = cc[i];
+  }
+}
+
+// Online-softmax state of one simdgroup's 16 queries. Element layout of q and
+// o: fragment f (head-dim columns f*16 .. f*16+15), row i (query row + 8*i),
+// column j  ->  index f*8 + i*4 + j.
+template <typename T, int D>
+struct LocalAttention {
+  constant static constexpr int F = D / 16;
+  T q[D / 2];
+  float o[D / 2];
+  float m[2];
+  float l[2];
+  short2 coord;
+
+  // Query tile rows that are outside the image load zeros and are never stored.
+  void load_q(const device T* q_rows[2]) thread {
+#pragma clang loop unroll(full)
+    for (short f = 0; f < F; f++) {
+#pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        const vec<T, 4> v = q_rows[i] == nullptr
+            ? vec<T, 4>(0)
+            : *(const device vec<T, 4>*)(q_rows[i] + f * 16 + coord.x);
+#pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) {
+          q[f * 8 + i * 4 + j] = v[j];
+        }
+      }
+    }
+#pragma clang loop unroll(full)
+    for (short k = 0; k < D / 2; k++) {
+      o[k] = 0.0f;
+    }
+    m[0] = m[1] = -INFINITY;
+    l[0] = l[1] = 0.0f;
+  }
+
+  // Attend to the keys of rect = [y0, y0+rows) x [x0, x0+cols) of one plane.
+  // Query row i sees key (ky, kx) iff ky - top[i] in [0, wh) and kx - left[i]
+  // in [0, ww). k_plane / v_plane point at token (0, 0) of the plane at this head.
+  void attend(
+      const device T* k_plane,
+      const device T* v_plane,
+      int token_stride,
+      int width,
+      int y0,
+      int x0,
+      int rows,
+      int cols,
+      thread const int* top,
+      thread const int* left,
+      int wh,
+      int ww,
+      float scale_log2) thread {
+    const int n = rows * cols;
+    // Keys this lane loads (K and V rows) and keys whose scores it owns.
+    const short load_key[4] = {
+        short(coord.y), short(coord.y + 8), short(coord.y + 16), short(coord.y + 24)};
+    for (int base = 0; base < n; base += 32) {
+      const device T* k_rows[4];
+      const device T* v_rows[4];
+#pragma clang loop unroll(full)
+      for (short r = 0; r < 4; r++) {
+        const int p = min(base + load_key[r], n - 1);
+        const int token = (y0 + p / cols) * width + x0 + p % cols;
+        k_rows[r] = k_plane + token * token_stride + coord.x;
+        v_rows[r] = v_plane + token * token_stride + coord.x;
+      }
+
+      float s[16];
+#pragma clang loop unroll(full)
+      for (short k = 0; k < 16; k++) {
+        s[k] = 0.0f;
+      }
+#pragma clang loop unroll(full)
+      for (short f = 0; f < F; f++) {
+        T kb[16];
+#pragma clang loop unroll(full)
+        for (short r = 0; r < 4; r++) {
+          const vec<T, 4> v = *(const device vec<T, 4>*)(k_rows[r] + f * 16);
+#pragma clang loop unroll(full)
+          for (short j = 0; j < 4; j++) {
+            kb[r * 4 + j] = v[j];
+          }
+        }
+        la_mma<T, T, true>(s, q + f * 8, kb);
+      }
+
+      // Mask and fold this block into the running max and sum.
+      float block_max[2] = {-INFINITY, -INFINITY};
+#pragma clang loop unroll(full)
+      for (short h = 0; h < 2; h++) {
+#pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) {
+          const int p = base + h * 16 + coord.x + j;
+          const int ky = y0 + p / cols;
+          const int kx = x0 + p % cols;
+#pragma clang loop unroll(full)
+          for (short i = 0; i < 2; i++) {
+            const bool allowed = p < n && uint(ky - top[i]) < uint(wh) &&
+                uint(kx - left[i]) < uint(ww);
+            const short e = h * 8 + i * 4 + j;
+            s[e] = allowed ? s[e] * scale_log2 : -INFINITY;
+            block_max[i] = max(block_max[i], s[e]);
+          }
+        }
+      }
+      float factor[2];
+#pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        block_max[i] = max(block_max[i], simd_shuffle_xor(block_max[i], ushort(1)));
+        block_max[i] = max(block_max[i], simd_shuffle_xor(block_max[i], ushort(8)));
+        const float new_max = max(m[i], block_max[i]);
+        const float safe = new_max == -INFINITY ? 0.0f : new_max;
+        factor[i] = exp2(m[i] - safe);
+        m[i] = new_max;
+        float sum = 0.0f;
+#pragma clang loop unroll(full)
+        for (short h = 0; h < 2; h++) {
+#pragma clang loop unroll(full)
+          for (short j = 0; j < 4; j++) {
+            const short e = h * 8 + i * 4 + j;
+            s[e] = exp2(s[e] - safe);
+            sum += s[e];
+          }
+        }
+        sum += simd_shuffle_xor(sum, ushort(1));
+        sum += simd_shuffle_xor(sum, ushort(8));
+        l[i] = l[i] * factor[i] + sum;
+      }
+#pragma clang loop unroll(full)
+      for (short f = 0; f < F; f++) {
+#pragma clang loop unroll(full)
+        for (short i = 0; i < 2; i++) {
+#pragma clang loop unroll(full)
+          for (short j = 0; j < 4; j++) {
+            o[f * 8 + i * 4 + j] *= factor[i];
+          }
+        }
+      }
+
+      T p[16];
+#pragma clang loop unroll(full)
+      for (short k = 0; k < 16; k++) {
+        p[k] = T(s[k]);
+      }
+      // O[:, f*16 .. f*16+31] += P[:, h*16 .. h*16+15] @ V[h*16 .. h*16+15, ...]
+#pragma clang loop unroll(full)
+      for (short f = 0; f < F; f += 2) {
+#pragma clang loop unroll(full)
+        for (short h = 0; h < 2; h++) {
+          T vb[16];
+#pragma clang loop unroll(full)
+          for (short g = 0; g < 2; g++) {
+#pragma clang loop unroll(full)
+            for (short i = 0; i < 2; i++) {
+              const vec<T, 4> v =
+                  *(const device vec<T, 4>*)(v_rows[h * 2 + i] + (f + g) * 16);
+#pragma clang loop unroll(full)
+              for (short j = 0; j < 4; j++) {
+                vb[g * 8 + i * 4 + j] = v[j];
+              }
+            }
+          }
+          la_mma<T, T, false>(o + f * 8, p + h * 8, vb);
+        }
+      }
+    }
+  }
+
+  // Rows that saw no key (every plane masked out) produce zeros.
+  void store(device T* out_rows[2]) thread {
+#pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++) {
+      if (out_rows[i] == nullptr) {
+        continue;
+      }
+      const float inv = l[i] > 0.0f ? 1.0f / l[i] : 0.0f;
+#pragma clang loop unroll(full)
+      for (short f = 0; f < F; f++) {
+        vec<T, 4> v;
+#pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) {
+          v[j] = T(o[f * 8 + i * 4 + j] * inv);
+        }
+        *(device vec<T, 4>*)(out_rows[i] + f * 16 + coord.x) = v;
+      }
+    }
+  }
+};
