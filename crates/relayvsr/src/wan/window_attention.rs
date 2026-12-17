@@ -1,13 +1,20 @@
-//! Exact shifted-window spatial attention, as `SpatialAttentionSpec.mask_mod` defines it.
-//!
-//! Each query tile attends to the smallest rectangle covering every window in the tile,
-//! with a boolean mask for the exact per-query windows. Masks depend only on geometry,
-//! so a [`WindowPlan`] is built once and shared by every block.
+//! Shifted-window spatial attention, as `SpatialAttentionSpec.mask_mod` defines it, run by
+//! the fused Metal kernel in `kernels/metal` (needs an M5 for its neural accelerators).
 
-use mlx_rs::{fast, ops, Array};
-use mlx_rs::ops::indexing::IndexOp;
+use mlx_rs::fast::{
+    MetalKernel, MetalKernelApplyOptions, MetalKernelOptions, MetalKernelOutput, TemplateArg,
+};
+use mlx_rs::Array;
 
 use crate::error::{Error, Result};
+
+const HEADER: &str = include_str!("../../../../kernels/metal/local_attention.h");
+const SOURCE: &str = include_str!("../../../../kernels/metal/wan_spatial_attention.metal");
+
+/// Queries per simdgroup (rows x columns) and simdgroups per threadgroup, from the
+/// kernel's tile sweep at 540p.
+const TILE: (usize, usize) = (2, 8);
+const SIMDGROUPS: (usize, usize) = (2, 2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpatialSpec {
@@ -22,115 +29,80 @@ pub struct SpatialSpec {
     pub key_frame_offset: usize,
 }
 
-struct Tile {
-    frame: usize,
-    rows: std::ops::Range<usize>,
-    cols: std::ops::Range<usize>,
-    key_frames: std::ops::Range<usize>,
-    key_rows: std::ops::Range<i32>,
-    key_cols: std::ops::Range<i32>,
-    mask: Array,
-}
-
 pub struct WindowPlan {
     spec: SpatialSpec,
-    tiles: Vec<Tile>,
-}
-
-const TILE_HEIGHT: usize = 16;
-const TILE_WIDTH: usize = 32;
-
-fn window_starts(size: usize, window: usize) -> Vec<usize> {
-    (0..size).map(|i| i.saturating_sub(window / 2).min(size - window)).collect()
-}
-
-/// `[queries, keys]` membership of each key position in each query's window, along one axis.
-fn axis_mask(starts: &[usize], window: usize, key_start: usize, keys: usize) -> Vec<bool> {
-    starts
-        .iter()
-        .flat_map(|&s| (key_start..key_start + keys).map(move |k| s <= k && k < s + window))
-        .collect()
+    kernel: MetalKernel,
+    template_args: Vec<(String, TemplateArg)>,
 }
 
 impl WindowPlan {
     pub fn new(spec: SpatialSpec) -> Result<Self> {
-        let (h, w) = (spec.height, spec.width);
-        let wh = spec.window_height.min(h);
-        let ww = spec.window_width.min(w);
-        let tops = window_starts(h, wh);
-        let lefts = window_starts(w, ww);
-        let rows = h.min(wh + TILE_HEIGHT - 1);
-        let cols = w.min(ww + TILE_WIDTH - 1);
-        let mut tiles = vec![];
-        for frame in 0..spec.frames {
-            let qt = frame + spec.query_frame_offset;
-            let first = (qt + 1).saturating_sub(spec.temporal_window).max(spec.key_frame_offset)
-                - spec.key_frame_offset;
-            let last = (qt + 1).checked_sub(spec.key_frame_offset).filter(|&l| l > first && l <= spec.key_frames);
-            let last = last.ok_or_else(|| Error::Shape("query frame without key frames".into()))?;
-            for y0 in (0..h).step_by(TILE_HEIGHT) {
-                let y1 = (y0 + TILE_HEIGHT).min(h);
-                let ry = tops[y0].min(h - rows);
-                let row_ok = axis_mask(&tops[y0..y1], wh, ry, rows);
-                for x0 in (0..w).step_by(TILE_WIDTH) {
-                    let x1 = (x0 + TILE_WIDTH).min(w);
-                    let rx = lefts[x0].min(w - cols);
-                    let col_ok = axis_mask(&lefts[x0..x1], ww, rx, cols);
-                    let (th, tw) = ((y1 - y0) as i32, (x1 - x0) as i32);
-                    let row_ok = Array::from_slice(&row_ok, &[th, 1, rows as i32, 1]);
-                    let col_ok = Array::from_slice(&col_ok, &[1, tw, 1, cols as i32]);
-                    let mask = ops::logical_and(&row_ok, &col_ok)?
-                        .reshape(&[th * tw, (rows * cols) as i32])?;
-                    let mask = ops::tile(&mask, &[1, (last - first) as i32])?;
-                    tiles.push(Tile {
-                        frame,
-                        rows: y0..y1,
-                        cols: x0..x1,
-                        key_frames: first..last,
-                        key_rows: ry as i32..(ry + rows) as i32,
-                        key_cols: rx as i32..(rx + cols) as i32,
-                        mask,
-                    });
-                }
-            }
-        }
-        Ok(Self { spec, tiles })
+        let qk_offset = spec
+            .query_frame_offset
+            .checked_sub(spec.key_frame_offset)
+            .filter(|offset| offset + spec.frames <= spec.key_frames)
+            .ok_or_else(|| Error::Shape("every query frame needs its key frame".into()))?;
+        let kernel = MetalKernel::new(
+            "wan_spatial_attention",
+            &["q", "k", "v"],
+            &["out"],
+            SOURCE,
+            MetalKernelOptions { header: HEADER.into(), ensure_row_contiguous: true, ..Default::default() },
+        )?;
+        let int = |name: &str, value: usize| (name.to_owned(), TemplateArg::Int(value as i32));
+        let template_args = vec![
+            int("H", spec.height),
+            int("W", spec.width),
+            int("FRAMES", spec.frames),
+            int("KEY_FRAMES", spec.key_frames),
+            int("QK_OFFSET", qk_offset),
+            int("WH", spec.window_height.min(spec.height)),
+            int("WW", spec.window_width.min(spec.width)),
+            int("TWIN", spec.temporal_window),
+            int("TQH", TILE.0),
+            int("TQW", TILE.1),
+            int("SGX", SIMDGROUPS.0),
+            int("SGY", SIMDGROUPS.1),
+        ];
+        Ok(Self { spec, kernel, template_args })
     }
 
     /// `query` `[B, frames*H*W, heads, D]`, `key`/`value` `[B, key_frames*H*W, heads, D]`.
     pub fn attend(&self, query: &Array, key: &Array, value: &Array) -> Result<Array> {
         let s = self.spec;
-        let (b, heads, dim) = (query.shape()[0], query.shape()[2], query.shape()[3]);
-        let grid = |frames: usize| [b, frames as i32, s.height as i32, s.width as i32, heads, dim];
-        let query = query.reshape(&grid(s.frames))?;
-        let key = key.reshape(&grid(s.key_frames))?;
-        let value = value.reshape(&grid(s.key_frames))?;
-        let to_heads = |x: Array| -> Result<Array> {
-            Ok(x.reshape(&[b, -1, heads, dim])?.transpose_axes(&[0, 2, 1, 3])?)
+        let &[b, n, heads, dim] = query.shape() else {
+            return Err(Error::Shape("query must be [B, N, heads, D]".into()));
         };
-        let scale = (dim as f32).powf(-0.5);
-        let mut frames = vec![];
-        let mut rows = vec![];
-        let mut row = vec![];
-        for (i, tile) in self.tiles.iter().enumerate() {
-            let (f, r, c) = (tile.frame as i32, &tile.rows, &tile.cols);
-            let q = to_heads(query.index((.., f, r.start as i32..r.end as i32, c.start as i32..c.end as i32)))?;
-            let kf = tile.key_frames.start as i32..tile.key_frames.end as i32;
-            let k = to_heads(key.index((.., kf.clone(), tile.key_rows.clone(), tile.key_cols.clone())))?;
-            let v = to_heads(value.index((.., kf, tile.key_rows.clone(), tile.key_cols.clone())))?;
-            let out = fast::scaled_dot_product_attention(
-                &q, &k, &v, scale, fast::ScaledDotProductAttentionMask::Array(&tile.mask), None,
-            )?;
-            let shape = [b, (r.end - r.start) as i32, (c.end - c.start) as i32, heads, dim];
-            row.push(out.transpose_axes(&[0, 2, 1, 3])?.reshape(&shape)?);
-            let next = self.tiles.get(i + 1);
-            if next.is_none_or(|n| n.rows != tile.rows || n.frame != tile.frame) {
-                rows.push(ops::concatenate(&std::mem::take(&mut row), 2)?);
-            }
-            if next.is_none_or(|n| n.frame != tile.frame) {
-                frames.push(ops::concatenate(&std::mem::take(&mut rows), 1)?);
-            }
+        let grid = (s.height * s.width) as i32;
+        let key_shape = [b, s.key_frames as i32 * grid, heads, dim];
+        if n != s.frames as i32 * grid || key.shape() != key_shape || value.shape() != key_shape {
+            return Err(Error::Shape("Q/K/V do not match the window plan".into()));
         }
-        Ok(ops::stack(&frames, 1)?.reshape(&[b, -1, heads, dim])?)
+        if dim % 32 != 0 || key.dtype() != query.dtype() || value.dtype() != query.dtype() {
+            return Err(Error::Shape("the kernel needs one dtype and D a multiple of 32".into()));
+        }
+        // The template order is the kernel's: T, H, W, D, HEADS, then the plan's arguments.
+        let mut template_args = vec![
+            ("T".to_owned(), TemplateArg::Dtype(query.dtype())),
+            self.template_args[0].clone(),
+            self.template_args[1].clone(),
+            ("D".to_owned(), TemplateArg::Int(dim)),
+            ("HEADS".to_owned(), TemplateArg::Int(heads)),
+        ];
+        template_args.extend_from_slice(&self.template_args[2..]);
+        let ((tqh, tqw), (sgx, sgy)) = (TILE, SIMDGROUPS);
+        let launch = (
+            (s.width.div_ceil(tqw * sgx) * 32 * sgx * sgy) as i32,
+            (s.height.div_ceil(tqh * sgy) * s.frames) as i32,
+            b * heads,
+        );
+        let output = MetalKernelOutput { shape: query.shape().to_vec(), dtype: query.dtype() };
+        let options = MetalKernelApplyOptions { template_args, ..Default::default() };
+        // SAFETY: the shapes and dtypes above match the template arguments, and with them the
+        // kernel reads only inside q/k/v and writes every element of `out` exactly once.
+        let mut outputs = unsafe {
+            self.kernel.apply(&[query, key, value], &[output], launch, ((32 * sgx * sgy) as i32, 1, 1), options)?
+        };
+        Ok(outputs.remove(0))
     }
 }

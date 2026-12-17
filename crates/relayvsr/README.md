@@ -13,7 +13,23 @@ A port of the RelayVSR inference code in `inference/` to Rust on [mlx-rs](https:
 | Flash decoder | Not started |
 | Streaming driver, video I/O | Not started |
 
-Windowed attention is tiled SDPA with masks, the same algorithm as `inference/`. A fused Metal kernel is being prototyped separately.
+Windowed attention runs the fused Metal kernel from `kernels/metal`, which uses the M5's neural accelerators through MetalPerformancePrimitives. It does not compile on M1 to M4.
+
+## Speed
+
+One Wan keyframe at 540p (token grid 68x120) with a full four-frame cache, on an M5 Pro, median of the keyframes after the cache fills:
+
+| Implementation | Seconds per keyframe |
+|---|---|
+| PyTorch 2.14.1 MPS, tiled SDPA | 10.3 |
+| Rust, tiled SDPA (the algorithm `inference/` uses) | 10.1 |
+| Rust, fused kernel | 6.8 to 7.1 (two runs) |
+
+The rest of the model runs at the same speed in both frameworks; the gain is the attention kernel. Other programs were using the GPU during these runs, so expect a few percent of noise.
+
+```bash
+cargo run -p relayvsr --release --example wan_bench -- 540 960 8
+```
 
 ## Build
 
