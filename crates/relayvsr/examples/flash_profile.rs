@@ -1,6 +1,8 @@
-//! Break one steady-state 540p Flash frame into its parts.
+//! Break one steady-state Flash frame into its parts: the 4x model at 540p by default,
+//! or any checkpoint at a given LR size.
 //!
 //!     cargo run -p relayvsr --release --example flash_profile
+//!     cargo run -p relayvsr --release --example flash_profile -- path/to/flash_x2.safetensors 1088 1920
 
 use std::time::Instant;
 
@@ -35,17 +37,22 @@ fn bf16(shape: &[i32]) -> Array {
 }
 
 fn main() {
-    let weights = concat!(env!("CARGO_MANIFEST_DIR"), "/../../inference/weights/flash.safetensors");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../../inference/weights/flash.safetensors");
+    let weights = args.first().map_or(default, String::as_str);
+    let size = |i: usize, fallback: i32| args.get(i).map_or(fallback, |a| a.parse().expect("LR size"));
     let model = FlashModel::load(&mut Checkpoint::open(weights).unwrap(), Dtype::Bfloat16).unwrap();
     let config = model.config();
     let v = config.variant().unwrap();
     let hidden = config.hidden_dim(v.dim);
-    let (height, width) = (544, 960);
-    let grid = (height as usize / 4, width as usize / 4);
+    let (height, width) = (size(1, 544), size(2, 960));
+    let stride = model.token_stride() as i32;
+    let grid = ((height / stride) as usize, (width / stride) as usize);
     let n = (grid.0 * grid.1) as i32;
+    println!("{}x model, LR {height}x{width}", model.scale());
     println!("tokens {n}, dim {}, heads {}/{}, ffn {hidden}, depth {}, head dim {}", v.dim, v.heads, v.kv_heads, v.depth, config.spatial_head_dim);
 
-    let latent = |_| random::normal::<f32>(&[1, height / 4, width / 4, 48], None, None, None).unwrap();
+    let latent = |_| random::normal::<f32>(&[1, height / stride, width / stride, 48], None, None, None).unwrap();
     let start = model.prepare_condition(&latent(0)).unwrap();
     let end = model.prepare_condition(&latent(1)).unwrap();
     let mut stream = model.begin_stream(&start, &end).unwrap();

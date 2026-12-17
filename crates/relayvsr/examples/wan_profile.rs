@@ -115,7 +115,15 @@ fn main() {
     println!("{:<44} {:8.2} ms", "RoPE tables on the CPU (4 frames)", start.elapsed().as_secs_f64() * 1e3);
     let lq_proj = relayvsr::wan::lq_proj::LqProjection::load(&mut ckpt, &config).unwrap();
     let lq = bf16(&[1, 32 * H as i32, 32 * W as i32, 3]);
-    time("LQ projection", || lq_proj.forward(&lq).unwrap());
+    time("LQ projection, 4x model (4K bilinear input)", || lq_proj.forward(&lq).unwrap());
+    // The 2x model reads the frame itself, unshuffled by 8, when given its checkpoint.
+    if let Some(path) = std::env::args().nth(1) {
+        let mut x2 = Checkpoint::open(path).unwrap();
+        let x2_config = x2.wan_config().unwrap();
+        let lq_proj = relayvsr::wan::lq_proj::LqProjection::load(&mut x2, &x2_config).unwrap();
+        let lq = bf16(&[1, 16 * H as i32, 16 * W as i32, 3]);
+        time("LQ projection, 2x model (1080p input)", || lq_proj.forward(&lq).unwrap());
+    }
 
     let accounted = matmul_ms + window_ms + cross_ms;
     println!("-- summary per block --");

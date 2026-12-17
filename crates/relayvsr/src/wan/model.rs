@@ -121,7 +121,10 @@ impl WanModel {
 
         let tokens = self.patch_embedding.forward(&latent.as_dtype(dtype)?)?;
         let dim = tokens.shape()[3];
-        let mut hidden = tokens.reshape(&[b, -1, dim])?.add(&self.lq_proj.forward(lq_frame)?)?;
+        // A float32 LQ frame would make the projection, and through the residual stream every
+        // block and the K/V cache, run in float32: twice the memory and about twice the time.
+        let lq = self.lq_proj.forward(&lq_frame.as_dtype(dtype)?)?;
+        let mut hidden = tokens.reshape(&[b, -1, dim])?.add(&lq)?;
         let temb = &stream.conditioning.timestep_proj;
         for ((block, cache), cross_kv) in self.blocks.iter().zip(&mut stream.caches).zip(&stream.cross_kv) {
             hidden = block.forward(&hidden, temb, &rope, plan, cache, cross_kv)?;
