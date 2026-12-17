@@ -11,6 +11,7 @@ use crate::error::Result;
 use crate::kernels::gated_residual;
 use crate::nn::{gelu_tanh, Fp32LayerNorm, Linear, RmsNorm};
 use crate::wan::cache::SelfAttentionCache;
+use crate::wan::model::Precision;
 use crate::wan::rope::apply_rotary;
 use crate::wan::window_attention::WindowPlan;
 
@@ -89,14 +90,17 @@ pub struct WanBlock {
 }
 
 impl WanBlock {
-    pub fn load(ckpt: &mut Checkpoint, prefix: &str, config: &WanConfig) -> Result<Self> {
+    /// At [`Precision::Int8`] every per-token projection runs as an
+    /// [`Int8Linear`](crate::int8::Int8Linear); the prompt's cross K/V, computed once per
+    /// stream, stay in the model dtype.
+    pub fn load(ckpt: &mut Checkpoint, prefix: &str, config: &WanConfig, precision: Precision) -> Result<Self> {
         let dim = config.dim();
         let norm2 = if config.cross_attn_norm {
             Some(Fp32LayerNorm::load(ckpt, &format!("{prefix}.norm2"), dim, config.eps)?)
         } else {
             None
         };
-        Ok(Self {
+        let mut block = Self {
             norm1: Fp32LayerNorm::plain(config.eps),
             attn1: Attention::load(ckpt, &format!("{prefix}.attn1"), config)?,
             norm2,
@@ -107,7 +111,22 @@ impl WanBlock {
             scale_shift_table: ckpt
                 .take_shaped(&format!("{prefix}.scale_shift_table"), &[1, 6, dim])?
                 .as_dtype(Dtype::Float32)?,
-        })
+        };
+        if precision == Precision::Int8 {
+            for linear in [
+                &mut block.attn1.to_q,
+                &mut block.attn1.to_k,
+                &mut block.attn1.to_v,
+                &mut block.attn1.to_out,
+                &mut block.attn2.to_q,
+                &mut block.attn2.to_out,
+                &mut block.ffn_in,
+                &mut block.ffn_out,
+            ] {
+                linear.quantize_int8()?;
+            }
+        }
+        Ok(block)
     }
 
     /// Prompt K/V for cross-attention, computed once per stream.
@@ -159,4 +178,3 @@ impl WanBlock {
         gated_residual(&hidden, &self.ffn_out.forward(&inner)?, &c_gate)
     }
 }
-

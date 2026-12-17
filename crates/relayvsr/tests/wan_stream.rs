@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use mlx_rs::{Array, Dtype};
 use relayvsr::checkpoint::Checkpoint;
-use relayvsr::wan::model::{euler_step, WanModel};
+use relayvsr::wan::model::{euler_step, Precision, WanModel};
 
 fn inference_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../inference")
@@ -39,18 +39,36 @@ fn compare(actual: &Array, expected: &Array) -> (f32, f32) {
 #[test]
 #[ignore = "needs inference/weights and inference/fixtures"]
 fn keyframes_match_pytorch() {
-    keyframes_match("");
+    keyframes_match("", Precision::Bf16);
 }
 
 #[test]
 #[ignore = "needs inference/weights and inference/fixtures"]
 fn keyframes_match_pytorch_x2() {
-    keyframes_match("_x2");
+    keyframes_match("_x2", Precision::Bf16);
 }
 
-fn keyframes_match(scale: &str) {
+#[test]
+#[ignore = "needs inference/weights and inference/fixtures"]
+fn int8_keyframes_match_pytorch() {
+    keyframes_match("", Precision::Int8);
+}
+
+#[test]
+#[ignore = "needs inference/weights and inference/fixtures"]
+fn int8_keyframes_match_pytorch_x2() {
+    keyframes_match("_x2", Precision::Int8);
+}
+
+fn keyframes_match(scale: &str, precision: Precision) {
     let mut ckpt = Checkpoint::open(inference_dir().join(format!("weights/wan{scale}.safetensors"))).unwrap();
-    let model = WanModel::load(&mut ckpt).unwrap();
+    let model = WanModel::load_with(&mut ckpt, precision).unwrap();
+    // int8 activations add about 3e-2 relative error to the flow; the video it decodes is
+    // as close to PyTorch's as the bfloat16 path's (41.5 dB PSNR, both).
+    let (max_rel, min_cos) = match precision {
+        Precision::Bf16 => (2e-2, 0.9995),
+        Precision::Int8 => (5e-2, 0.999),
+    };
     let (conditioning, meta) = fixture(scale, "conditioning");
     let timesteps: Vec<f32> = serde_json::from_str(&meta["timesteps"]).unwrap();
     let sigmas: Vec<f32> = serde_json::from_str(&meta["sigmas"]).unwrap();
@@ -89,6 +107,6 @@ fn keyframes_match(scale: &str) {
         println!(
             "keyframe {step} ({elapsed:.2} s): flow relative L2 {flow_rel:.2e} (cos {flow_cos:.6}), latent relative L2 {latent_rel:.2e} (cos {latent_cos:.6})"
         );
-        assert!(flow_rel < 2e-2 && flow_cos > 0.9995, "keyframe {step} flow relative error {flow_rel}");
+        assert!(flow_rel < max_rel && flow_cos > min_cos, "keyframe {step} flow relative error {flow_rel}");
     }
 }

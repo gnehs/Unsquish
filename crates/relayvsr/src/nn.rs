@@ -4,29 +4,46 @@ use mlx_rs::{fast, ops, Array, Dtype};
 
 use crate::checkpoint::Checkpoint;
 use crate::error::Result;
+use crate::int8::Int8Linear;
 
 /// `torch.nn.Linear`: weight `[out, in]`, optional bias `[out]`.
-pub struct Linear {
-    weight_t: Array,
-    bias: Option<Array>,
+pub struct Linear(Weights);
+
+enum Weights {
+    Dense { weight_t: Array, bias: Option<Array> },
+    Int8(Int8Linear),
 }
 
 impl Linear {
     pub fn load(ckpt: &mut Checkpoint, prefix: &str, input: i32, output: i32) -> Result<Self> {
         let weight = ckpt.take_shaped(&format!("{prefix}.weight"), &[output, input])?;
         let bias = ckpt.take_shaped(&format!("{prefix}.bias"), &[output])?;
-        Ok(Self { weight_t: weight.t(), bias: Some(bias) })
+        Ok(Self(Weights::Dense { weight_t: weight.t(), bias: Some(bias) }))
     }
 
     pub fn load_without_bias(ckpt: &mut Checkpoint, prefix: &str, input: i32, output: i32) -> Result<Self> {
         let weight = ckpt.take_shaped(&format!("{prefix}.weight"), &[output, input])?;
-        Ok(Self { weight_t: weight.t(), bias: None })
+        Ok(Self(Weights::Dense { weight_t: weight.t(), bias: None }))
+    }
+
+    /// Switch to int8 weights and activations, see [`Int8Linear`].
+    pub fn quantize_int8(&mut self) -> Result<()> {
+        if let Weights::Dense { weight_t, bias } = &self.0 {
+            let weight = weight_t.t();
+            let bias = match bias {
+                Some(bias) => bias.clone(),
+                None => ops::zeros_dtype(&[weight.shape()[0]], weight.dtype())?,
+            };
+            self.0 = Weights::Int8(Int8Linear::new(&weight, bias)?);
+        }
+        Ok(())
     }
 
     pub fn forward(&self, x: &Array) -> Result<Array> {
-        Ok(match &self.bias {
-            Some(bias) => ops::addmm(bias, x, &self.weight_t, None, None)?,
-            None => ops::matmul(x, &self.weight_t)?,
+        Ok(match &self.0 {
+            Weights::Dense { weight_t, bias: Some(bias) } => ops::addmm(bias, x, weight_t, None, None)?,
+            Weights::Dense { weight_t, bias: None } => ops::matmul(x, weight_t)?,
+            Weights::Int8(linear) => linear.forward(x)?,
         })
     }
 }

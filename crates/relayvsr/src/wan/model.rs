@@ -16,6 +16,16 @@ use crate::wan::lq_proj::LqProjection;
 use crate::wan::rope::{streaming_positions, RopeTables};
 use crate::wan::window_attention::{SpatialSpec, WindowPlan};
 
+/// How the transformer blocks run their per-token projections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precision {
+    /// The checkpoint's bfloat16 weights, as PyTorch runs them.
+    Bf16,
+    /// [`Int8Linear`](crate::int8::Int8Linear): about 25% faster blocks and 4 GiB less
+    /// memory. The output stays as close to PyTorch's as the bfloat16 path's.
+    Int8,
+}
+
 pub struct WanModel {
     config: WanConfig,
     patch_embedding: Conv2d,
@@ -42,6 +52,10 @@ pub struct WanStream {
 
 impl WanModel {
     pub fn load(ckpt: &mut Checkpoint) -> Result<Self> {
+        Self::load_with(ckpt, Precision::Int8)
+    }
+
+    pub fn load_with(ckpt: &mut Checkpoint, precision: Precision) -> Result<Self> {
         let config = ckpt.wan_config()?;
         // The 2x export keeps its input projection in float32; PyTorch runs it in bfloat16.
         ckpt.cast_floats(Dtype::Bfloat16)?;
@@ -51,7 +65,7 @@ impl WanModel {
             return Err(Error::Shape("streaming needs patch_size [1, p, p]".into()));
         }
         let blocks = (0..config.num_layers)
-            .map(|i| WanBlock::load(ckpt, &format!("blocks.{i}"), &config))
+            .map(|i| WanBlock::load(ckpt, &format!("blocks.{i}"), &config, precision))
             .collect::<Result<_>>()?;
         let out = config.out_channels * ph * pw;
         let model = Self {

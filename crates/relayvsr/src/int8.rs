@@ -1,0 +1,156 @@
+//! W8A8 linear layers on the neural accelerators: int8 weights per output channel, int8
+//! activations per token, int32 products. The accelerators multiply int8 at twice the
+//! bfloat16 rate.
+
+use mlx_rs::fast::{MetalKernel, MetalKernelApplyOptions, MetalKernelOptions, MetalKernelOutput, TemplateArg};
+use mlx_rs::{ops, Array, Dtype};
+
+use crate::error::{Error, Result};
+
+const QUANTIZE_THREADS: i32 = 256;
+const TILE: i32 = 128;
+const SIMDGROUPS: i32 = 8;
+
+/// Symmetric int8 of each row of `x`: `q = clamp(rint(x / s), -127, 127)` with
+/// `s = max(absmax / 127, 1e-12)`.
+const QUANTIZE_ROWS: &str = r#"
+    constexpr int PER = K / THREADS;
+    const uint row = threadgroup_position_in_grid.x;
+    const uint t = thread_index_in_threadgroup;
+    threadgroup float partial[THREADS / 32];
+    const device T* xr = x + row * K;
+    float v[PER];
+    float peak = 0.0f;
+    for (int i = 0; i < PER; i++) {
+        v[i] = float(xr[t + i * THREADS]);
+        peak = metal::max(peak, metal::abs(v[i]));
+    }
+    peak = metal::simd_max(peak);
+    if (thread_index_in_simdgroup == 0) partial[simdgroup_index_in_threadgroup] = peak;
+    threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    for (int g = 0; g < THREADS / 32; g++) peak = metal::max(peak, partial[g]);
+    const float s = metal::max(peak / 127.0f, 1e-12f);
+    for (int i = 0; i < PER; i++) {
+        q[row * K + t + i * THREADS] = int8_t(metal::clamp(metal::rint(v[i] / s), -127.0f, 127.0f));
+    }
+    if (t == 0) scale[row] = s;
+"#;
+
+const MATMUL_HEADER: &str = r#"
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+"#;
+
+/// `out[m, n] = T(sum_k a[m, k] * w[n, k] * a_scale[m] * w_scale[n] + bias[n])`, one
+/// `TILE x TILE` output tile per threadgroup.
+const MATMUL: &str = r#"
+    using namespace mpp::tensor_ops;
+    using extents2 = metal::dextents<int32_t, 2>;
+    const int M = rows[0];
+    const int tile_n = int(threadgroup_position_in_grid.x) * TILE;
+    const int tile_m = int(threadgroup_position_in_grid.y) * TILE;
+    metal::tensor<device int8_t, extents2, metal::tensor_inline> A(const_cast<device int8_t*>(a), extents2(K, M));
+    metal::tensor<device int8_t, extents2, metal::tensor_inline> B(const_cast<device int8_t*>(w), extents2(K, N));
+    constexpr auto desc = matmul2d_descriptor(TILE, TILE, static_cast<int>(metal::dynamic_extent), false, true, false);
+    matmul2d<desc, metal::execution_simdgroups<SIMDGROUPS>> op;
+    auto tile_a = A.slice(0, tile_m);
+    auto tile_b = B.slice(0, tile_n);
+    auto acc = op.template get_destination_cooperative_tensor<decltype(tile_a), decltype(tile_b), int32_t>();
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < acc.get_capacity(); ++i) {
+        if (acc.is_valid_element(i)) acc[i] = 0;
+    }
+    op.run(tile_a, tile_b, acc);
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < acc.get_capacity(); ++i) {
+        if (!acc.is_valid_element(i)) continue;
+        const auto idx = acc.get_multidimensional_index(i);
+        const int col = tile_n + idx[0];
+        const int row = tile_m + idx[1];
+        if (row < M && col < N) {
+            out[row * N + col] = T(float(acc[i]) * a_scale[row] * w_scale[col] + float(bias[col]));
+        }
+    }
+"#;
+
+fn kernel(name: &str, inputs: &[&str], outputs: &[&str], source: &str, header: &str) -> Result<MetalKernel> {
+    let options = MetalKernelOptions { header: header.into(), ensure_row_contiguous: true, ..Default::default() };
+    Ok(MetalKernel::new(name, inputs, outputs, source, options)?)
+}
+
+/// Per-row int8 of a `[rows, K]` activation: the int8 values and float32 scales `[rows]`.
+fn quantize_rows(x: &Array) -> Result<(Array, Array)> {
+    let &[rows, k] = x.shape() else {
+        return Err(Error::Shape("int8 quantization takes [rows, K]".into()));
+    };
+    if k % QUANTIZE_THREADS != 0 {
+        return Err(Error::Shape(format!("int8 width {k} must be a multiple of {QUANTIZE_THREADS}")));
+    }
+    let kernel = kernel("quantize_rows_int8", &["x"], &["q", "scale"], QUANTIZE_ROWS, "")?;
+    let args = [("T", TemplateArg::Dtype(x.dtype())), ("K", TemplateArg::Int(k)), ("THREADS", TemplateArg::Int(QUANTIZE_THREADS))];
+    let options = MetalKernelApplyOptions {
+        template_args: args.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        ..Default::default()
+    };
+    let outputs = [
+        MetalKernelOutput { shape: vec![rows, k], dtype: Dtype::Int8 },
+        MetalKernelOutput { shape: vec![rows], dtype: Dtype::Float32 },
+    ];
+    // SAFETY: one threadgroup per row reads its K inputs and writes its K values and scale.
+    let mut out = unsafe { kernel.apply(&[x], &outputs, (rows * QUANTIZE_THREADS, 1, 1), (QUANTIZE_THREADS, 1, 1), options)? };
+    let scale = out.pop().unwrap();
+    Ok((out.pop().unwrap(), scale))
+}
+
+/// An int8 linear layer: weights `[N, K]` quantized per output channel.
+pub struct Int8Linear {
+    weight: Array,
+    scale: Array,
+    bias: Array,
+}
+
+impl Int8Linear {
+    /// Quantize a `[N, K]` weight; `bias` is `[N]` in the model dtype.
+    pub fn new(weight: &Array, bias: Array) -> Result<Self> {
+        let weight = weight.as_dtype(Dtype::Float32)?;
+        let peak = weight.abs()?.max_axes(&[-1], true)?;
+        let scale = ops::maximum(&peak.divide(Array::from_f32(127.0))?, Array::from_f32(1e-12))?;
+        let q = ops::clip(weight.divide(&scale)?.round(None)?, (-127.0, 127.0))?.as_dtype(Dtype::Int8)?;
+        let scale = scale.squeeze_axes(&[-1])?;
+        q.eval()?;
+        scale.eval()?;
+        Ok(Self { weight: q, scale, bias })
+    }
+
+    /// `x @ W^T + b` for `x` `[..., K]`, returned in `x`'s dtype.
+    pub fn forward(&self, x: &Array) -> Result<Array> {
+        let &[n, k] = self.weight.shape() else { unreachable!() };
+        let shape = x.shape().to_vec();
+        if *shape.last().unwrap() != k {
+            return Err(Error::Shape(format!("int8 linear expects width {k}, got {shape:?}")));
+        }
+        let rows = x.size() as i32 / k;
+        let (q, a_scale) = quantize_rows(&x.reshape(&[rows, k])?)?;
+        let kernel = kernel("int8_linear", &["a", "w", "a_scale", "w_scale", "bias", "rows"], &["out"], MATMUL, MATMUL_HEADER)?;
+        let args = [
+            ("T", TemplateArg::Dtype(x.dtype())),
+            ("N", TemplateArg::Int(n)),
+            ("K", TemplateArg::Int(k)),
+            ("TILE", TemplateArg::Int(TILE)),
+            ("SIMDGROUPS", TemplateArg::Int(SIMDGROUPS)),
+        ];
+        let options = MetalKernelApplyOptions {
+            template_args: args.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            ..Default::default()
+        };
+        let rows_arg = Array::from_slice(&[rows], &[1]);
+        let output = [MetalKernelOutput { shape: vec![rows, n], dtype: x.dtype() }];
+        let grid = ((n + TILE - 1) / TILE * 32 * SIMDGROUPS, (rows + TILE - 1) / TILE, 1);
+        let inputs = [&q, &self.weight, &a_scale, &self.scale, &self.bias, &rows_arg];
+        // SAFETY: every threadgroup writes the in-bounds elements of its own output tile.
+        let mut out = unsafe { kernel.apply(&inputs, &output, grid, (32 * SIMDGROUPS, 1, 1), options)? };
+        let mut out_shape = shape;
+        *out_shape.last_mut().unwrap() = n;
+        Ok(out.remove(0).reshape(&out_shape)?)
+    }
+}

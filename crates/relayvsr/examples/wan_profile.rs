@@ -7,6 +7,7 @@ use mlx_rs::{fast, ops, random, Array, Dtype};
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::wan::block::{StreamingRope, WanBlock};
 use relayvsr::wan::cache::SelfAttentionCache;
+use relayvsr::wan::model::Precision;
 use relayvsr::wan::rope::{apply_rotary, streaming_positions, RopeTables};
 use relayvsr::wan::window_attention::{SpatialSpec, WindowPlan};
 
@@ -45,7 +46,8 @@ fn main() {
     let weights = concat!(env!("CARGO_MANIFEST_DIR"), "/../../inference/weights/wan.safetensors");
     let mut ckpt = Checkpoint::open(weights).unwrap();
     let config = ckpt.wan_config().unwrap();
-    let block = WanBlock::load(&mut ckpt, "blocks.15", &config).unwrap();
+    let block = WanBlock::load(&mut ckpt, "blocks.15", &config, Precision::Bf16).unwrap();
+    let int8_block = WanBlock::load(&mut ckpt, "blocks.16", &config, Precision::Int8).unwrap();
 
     let hidden = bf16(&[1, N, DIM]);
     let temb = bf16(&[1, 1, 6, DIM]);
@@ -64,6 +66,10 @@ fn main() {
     let block_ms = time("whole block", || {
         let mut cache = SelfAttentionCache::from_slots(FRAMES, slots.clone(), frame).unwrap();
         block.forward(&hidden, &temb, &rope, Some(&plan), &mut cache, &cross).unwrap()
+    });
+    time("whole block, int8 projections", || {
+        let mut cache = SelfAttentionCache::from_slots(FRAMES, slots.clone(), frame).unwrap();
+        int8_block.forward(&hidden, &temb, &rope, Some(&plan), &mut cache, &cross).unwrap()
     });
 
     let square = bf16(&[DIM, DIM]);

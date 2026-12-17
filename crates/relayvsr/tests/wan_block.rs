@@ -10,6 +10,7 @@ use mlx_rs::ops::indexing::IndexOp;
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::wan::block::{StreamingRope, WanBlock};
 use relayvsr::wan::cache::SelfAttentionCache;
+use relayvsr::wan::model::Precision;
 use relayvsr::wan::rope::{streaming_positions, RopeTables};
 use relayvsr::wan::window_attention::{SpatialSpec, WindowPlan};
 
@@ -80,7 +81,7 @@ fn block_matches_pytorch() {
     for index in [0, 15] {
         let f = fixture(index);
         let t = |name: &str| f.tensors[name].clone();
-        let block = WanBlock::load(&mut ckpt, &format!("blocks.{index}"), &config).unwrap();
+        let block = WanBlock::load(&mut ckpt, &format!("blocks.{index}"), &config, Precision::Bf16).unwrap();
         let tokens = t("hidden_in").shape()[1];
         let slots = (0..f.frame_index.min(f.cache_window) as i32)
             .map(|s| {
