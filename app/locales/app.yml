@@ -379,8 +379,8 @@ job.doneImage:
   en: "Done in %{time}"
   zh-Hant: "完成，用時 %{time}"
 live.image:
-  en: "Wan is drawing the keyframe, then Flash decodes it…"
-  zh-Hant: "Wan 正在畫關鍵幀，接著由 Flash 解碼…"
+  en: "Upscaling the image…"
+  zh-Hant: "正在放大圖片…"
 job.imageTooLarge:
   en: "Too large for this Mac's memory: it needs about %{needed} GB of %{installed} GB. Try ×2, or an image under %{fits} megapixels."
   zh-Hant: "超出這台 Mac 的記憶體：需要約 %{needed} GB，本機只有 %{installed} GB。可以改用 ×2，或縮到 %{fits} 百萬像素以下。"
