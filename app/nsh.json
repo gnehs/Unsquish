@@ -31,6 +31,11 @@
         "ffmpeg",
         "osascript",
         "relayvsr",
+        "/opt/homebrew/bin/ffmpeg",
+        "/opt/homebrew/bin/ffprobe",
+        "/usr/local/bin/ffmpeg",
+        "/usr/local/bin/ffprobe",
+        "/Applications/Unsquish.app/Contents/MacOS/relayvsr",
         "curl",
         "shasum",
         "df"

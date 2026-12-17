@@ -3,6 +3,7 @@ import { t } from "nsh/i18n";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
 import { Compare, fileUrl } from "./Compare";
+import { missingTools } from "./tools";
 import { Settings } from "./Settings";
 import { Icon, Button, Segmented, Bar } from "./ui";
 import { models, modelOf, type Model } from "./weights";
@@ -54,6 +55,12 @@ const scales: { value: Scale; label: string }[] = [
 ];
 
 async function addPaths(paths: string[]) {
+  notice.set("");
+  const missing = await missingTools();
+  if (missing.length) {
+    notice.set(t(missing.includes("relayvsr") ? "notice.missingRelayvsr" : "notice.missingFfmpeg"));
+    return;
+  }
   const media = paths.filter((p) => isVideo(p) || isImage(p));
   if (media.length < paths.length) notice.set(t("notice.skipped", { count: String(paths.length - media.length) }));
   const failed = await add(media, defaults());

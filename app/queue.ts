@@ -4,6 +4,7 @@ import process from "process";
 import fs from "fs/promises";
 import { t } from "nsh/i18n";
 import { weightsDir, models, modelOf } from "./weights";
+import { command } from "./tools";
 
 export type Scale = 2 | 4;
 export type Encoder = "hevc-videotoolbox" | "h264-videotoolbox" | "x264";
@@ -69,8 +70,6 @@ export interface Job {
   warning: string | null;
 }
 
-/** Found on PATH: `cargo install --path crates/relayvsr` puts it there. */
-const binary = "relayvsr";
 const previewRoot = `${process.cacheDir}/previews`;
 
 /** Seconds per output frame per input megapixel on each model, from the 540p demo: 1.17 s
@@ -178,7 +177,7 @@ function outputPath(input: string, options: Options) {
 /** An image's size as decoded, which turns it upright by its EXIF orientation; ffprobe reports
  * the stored size. */
 async function probeImage(path: string): Promise<VideoInfo> {
-  const out = await process.run("ffmpeg", ["-hide_banner", "-nostats", "-i", path, "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-"]);
+  const out = await process.run(await command("ffmpeg"), ["-hide_banner", "-nostats", "-i", path, "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-"]);
   const size = out.stderr.match(/ s:(\d+)x(\d+)/);
   if (out.code !== 0 || !size) throw new Error(out.stderr.trim() || "not an image");
   return { width: Number(size[1]), height: Number(size[2]), frames: 1, fps: 0, image: true };
@@ -186,7 +185,7 @@ async function probeImage(path: string): Promise<VideoInfo> {
 
 async function probe(path: string): Promise<VideoInfo> {
   if (isImage(path)) return probeImage(path);
-  const out = await process.run("ffprobe", [
+  const out = await process.run(await command("ffprobe"), [
     "-v", "error", "-select_streams", "v:0",
     "-show_entries", "stream=width,height,nb_frames,r_frame_rate:format=duration",
     "-of", "json", path,
@@ -226,7 +225,7 @@ async function thumbnail(job: Job) {
   const seek = job.info.image ? [] : ["-ss", ((job.info.frames / Math.max(1, job.info.fps)) * 0.3).toFixed(2)];
   await fs.mkdir(dir, { recursive: true });
   const result = await process
-    .run("ffmpeg", ["-v", "error", "-y", ...seek, "-i", job.input, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "3", path])
+    .run(await command("ffmpeg"), ["-v", "error", "-y", ...seek, "-i", job.input, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "3", path])
     .catch(() => null);
   if (result?.code === 0) update(job.id, () => ({ thumbnail: path }));
 }
@@ -298,7 +297,7 @@ async function start(job: Job) {
     "--weights", weightsDir,
   ];
   try {
-    child = process.spawn(binary, args, { lines: true });
+    child = process.spawn(await command("relayvsr"), args, { lines: true });
   } catch (error) {
     update(job.id, () => ({ state: { kind: "failed", message: String(error) } }));
     child = null;

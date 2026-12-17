@@ -387,3 +387,9 @@ job.imageTooLarge:
 job.memoryTight:
   en: "This image needs about %{needed} GB of memory and this Mac has %{installed} GB, so it runs slower and moves other apps into swap."
   zh-Hant: "這張圖片需要約 %{needed} GB 記憶體，本機有 %{installed} GB，所以會跑得比較慢，其他 App 也會被移到 swap。"
+notice.missingFfmpeg:
+  en: "Upscaling needs ffmpeg. Install it with Homebrew: brew install ffmpeg"
+  zh-Hant: "放大需要 ffmpeg，請用 Homebrew 安裝：brew install ffmpeg"
+notice.missingRelayvsr:
+  en: "The relayvsr command is missing. Install Unsquish again, or keep it in Applications."
+  zh-Hant: "找不到 relayvsr 指令，請重新安裝 Unsquish，或把它放在「應用程式」資料夾。"

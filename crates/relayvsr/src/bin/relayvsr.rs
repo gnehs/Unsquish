@@ -400,7 +400,23 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// A Mac app started from Finder hands its children `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, which
+/// leaves out Homebrew's ffmpeg: look in Homebrew's folders after the ones `PATH` names.
+fn add_homebrew_to_path() {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if !dirs.iter().any(|d| d == Path::new(dir)) {
+            dirs.push(dir.into());
+        }
+    }
+    if let Ok(path) = std::env::join_paths(dirs) {
+        // SAFETY: called first thing in main, before any other thread starts.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 fn main() {
+    add_homebrew_to_path();
     let args = match parse_args() {
         Ok(args) => args,
         Err(message) => {
