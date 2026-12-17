@@ -3,22 +3,34 @@
 A Mac app for upscaling videos with RelayVSR, built with [nsh](https://nsh.dev/). It queues
 videos and runs them one at a time through the `relayvsr` command in `crates/relayvsr`.
 
-- **Batch queue.** Drop videos on the window or choose them with "加入影片…". Each task can be
-  x2 or x4 until it starts, and is written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`.
-- **Countdown.** Each task shows its frames, speed in frames per second and time left, from the command's
-  own estimate once it runs. The footer shows when the whole queue will finish, estimating queued
-  tasks from the speed measured so far per input megapixel.
+- **Batch queue.** Drop videos on the window or choose them with "加入影片". New tasks take the
+  scale set in the toolbar; a queued task can still switch between x2 and x4. Each result is
+  written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`. Rows show a still from the
+  video, and right-clicking a row shows it in Finder, retries, cancels or removes it.
+- **Countdown.** Each task shows its frames, speed in frames per second and time left, from the
+  command's own estimate once it runs. The sidebar shows when the whole queue will finish,
+  estimating queued tasks from the speed measured so far per input megapixel. The Dock icon shows
+  the running task's progress.
 - **Preview.** While a task runs, the latest frame shows before and after, zoomable with the
   trackpad (pinch, double-click, or the − and + buttons) in three views: 分割畫面 (side by side,
   zoomed together), 左右拉 (drag the divider across one image) and 洋蔥皮 (fade between them).
   "暫停更新" holds a frame to look at. A finished task plays its video, or shows its last frame.
+- **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
+  (auto, light or dark). Output sets the default scale, encoder and decoder for new tasks.
+  Models shows the model's state, files and folder, verifies its SHA-256 again, and moves it to
+  the Trash. Choices are kept with nsh's `Storage` and applied before the window opens.
 - **Model download.** When the model is missing the sidebar offers to download it (10.2 GB) from
   [kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR) on Hugging Face, pinned to one
   revision, into `~/Library/Application Support/app.unsquish/weights`; nothing downloads until the
   user presses the button. It checks free space first, can pause and resume, and checks each
   file's SHA-256 before using it. Tasks added meanwhile wait and start once it is done.
 - **VideoToolbox.** Encoding defaults to Apple's hardware HEVC encoder and decoding to its
-  hardware decoder; both are menus, with x264 and software decoding as alternatives.
+  hardware decoder, with x264 and software decoding as alternatives in Settings.
+
+The interface text lives in `locales/app.yml`, one entry per key with its English and Traditional
+Chinese text. The colors are the `theme` in `nsh.json`, light and dark, with a few tokens of the
+app's own (`canvas`, `segment`, `track`, `grouped`); the icons are the SVGs in `icons/`, tinted
+with opaque theme colors.
 
 ## Running it
 

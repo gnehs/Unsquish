@@ -1,0 +1,359 @@
+_version: 2
+
+compare.original:
+  en: "Original"
+  zh-Hant: "原始"
+compare.split:
+  en: "Split"
+  zh-Hant: "分割畫面"
+compare.swipe:
+  en: "Swipe"
+  zh-Hant: "左右拉"
+compare.onion:
+  en: "Onion skin"
+  zh-Hant: "洋蔥皮"
+compare.hint:
+  en: "Pinch or double-click to zoom; both sides move together"
+  zh-Hant: "雙指縮放或雙擊放大，兩邊同步移動"
+compare.hintSwipe:
+  en: "Drag across the frame to move the divider; pinch to zoom"
+  zh-Hant: "拖曳畫面移動分隔線，雙指縮放細看"
+compare.zoomIn:
+  en: "Zoom in"
+  zh-Hant: "放大"
+compare.zoomOut:
+  en: "Zoom out"
+  zh-Hant: "縮小"
+compare.fit:
+  en: "Fit"
+  zh-Hant: "符合視窗"
+decoder.videotoolbox:
+  en: "VideoToolbox hardware"
+  zh-Hant: "VideoToolbox 硬體解碼"
+decoder.software:
+  en: "Software"
+  zh-Hant: "軟體解碼"
+encoder.hevc-videotoolbox:
+  en: "HEVC · VideoToolbox"
+  zh-Hant: "HEVC · VideoToolbox"
+encoder.h264-videotoolbox:
+  en: "H.264 · VideoToolbox"
+  zh-Hant: "H.264 · VideoToolbox"
+encoder.x264:
+  en: "H.264 · x264 (software, larger files)"
+  zh-Hant: "H.264 · x264（軟體，檔案較大）"
+empty.title:
+  en: "Drop videos here"
+  zh-Hant: "把影片拖到這裡"
+empty.drop:
+  en: "Release to add them"
+  zh-Hant: "放開以加入佇列"
+empty.body:
+  en: "RelayVSR upscales videos 2× or 4× and restores their detail. Each result is saved beside its original, and videos added together run one after another."
+  zh-Hant: "RelayVSR 會把影片放大 2 倍或 4 倍，補回細節。輸出存在原檔旁，可以一次加入多支影片依序處理。"
+empty.choose:
+  en: "Choose Videos…"
+  zh-Hant: "選擇影片…"
+empty.change:
+  en: "Change"
+  zh-Hant: "變更"
+finished.badge:
+  en: "Finished"
+  zh-Hant: "已完成"
+finished.video:
+  en: "Video"
+  zh-Hant: "影片"
+finished.compare:
+  en: "Compare"
+  zh-Hant: "對照"
+finished.reveal:
+  en: "Show in Finder"
+  zh-Hant: "在 Finder 中顯示"
+finished.open:
+  en: "Open"
+  zh-Hant: "開啟"
+job.cancel:
+  en: "Cancel"
+  zh-Hant: "取消"
+job.retry:
+  en: "Retry"
+  zh-Hant: "重試"
+job.remove:
+  en: "Remove"
+  zh-Hant: "移除"
+job.queued:
+  en: "Queued · about %{time}"
+  zh-Hant: "排隊中 · 約 %{time}"
+job.waitingModel:
+  en: "Waiting for the model"
+  zh-Hant: "等待模型下載"
+job.loading:
+  en: "Loading the model…"
+  zh-Hant: "載入模型中…"
+job.running:
+  en: "%{done} of %{total} · %{fps} · %{time} left"
+  zh-Hant: "%{done} / %{total} 幀 · %{fps} · 剩 %{time}"
+job.done:
+  en: "Done · %{frames} frames in %{time}"
+  zh-Hant: "完成 · %{frames} 幀，用時 %{time}"
+job.failed:
+  en: "Failed: %{message}"
+  zh-Hant: "失敗：%{message}"
+job.cancelled:
+  en: "Cancelled"
+  zh-Hant: "已取消"
+job.frames:
+  en: "%{count} frames"
+  zh-Hant: "%{count} 幀"
+live.frame:
+  en: "Frame %{frame}"
+  zh-Hant: "第 %{frame} 幀"
+live.hold:
+  en: "Hold Frame"
+  zh-Hant: "暫停更新"
+live.resume:
+  en: "Resume"
+  zh-Hant: "繼續更新"
+live.eta:
+  en: "done around %{clock}"
+  zh-Hant: "約 %{clock} 完成"
+live.queued:
+  en: "Queued. A live preview appears once it starts."
+  zh-Hant: "排隊中，開始處理後會顯示即時預覽"
+live.waiting:
+  en: "Waiting for the first frame…"
+  zh-Hant: "等待第一幀…"
+live.none:
+  en: "No preview"
+  zh-Hant: "沒有預覽"
+menu.settings:
+  en: "Settings…"
+  zh-Hant: "設定…"
+menu.file:
+  en: "File"
+  zh-Hant: "檔案"
+menu.add:
+  en: "Add Videos…"
+  zh-Hant: "加入影片…"
+menu.edit:
+  en: "Edit"
+  zh-Hant: "編輯"
+menu.view:
+  en: "View"
+  zh-Hant: "顯示方式"
+menu.window:
+  en: "Window"
+  zh-Hant: "視窗"
+model.needTitle:
+  en: "Model required"
+  zh-Hant: "需要下載模型"
+model.needBody:
+  en: "Upscaling needs the RelayVSR model (%{size}). It downloads once from Hugging Face and stays on this Mac. You can add tasks meanwhile."
+  zh-Hant: "放大影片需要 RelayVSR 模型（%{size}），從 Hugging Face 下載一次後存在本機。任務可以先加入。"
+model.downloadingTitle:
+  en: "Downloading the model"
+  zh-Hant: "正在下載模型"
+model.pausedTitle:
+  en: "Download paused"
+  zh-Hant: "下載已暫停"
+model.failedTitle:
+  en: "Download failed"
+  zh-Hant: "模型下載失敗"
+model.checking:
+  en: "Checking the model…"
+  zh-Hant: "檢查模型中…"
+model.download:
+  en: "Download %{size}"
+  zh-Hant: "下載 %{size}"
+model.pause:
+  en: "Pause"
+  zh-Hant: "暫停"
+model.resume:
+  en: "Resume"
+  zh-Hant: "繼續下載"
+model.retry:
+  en: "Retry"
+  zh-Hant: "重試"
+model.partial:
+  en: "%{done} of %{total} downloaded"
+  zh-Hant: "已下載 %{done} / %{total}"
+model.progress:
+  en: "%{done} of %{total} · %{speed} MB/s"
+  zh-Hant: "%{done} / %{total} · %{speed} MB/s"
+model.left:
+  en: " · %{time} left"
+  zh-Hant: " · 剩 %{time}"
+model.verifying:
+  en: "Verifying %{file}…"
+  zh-Hant: "驗證 %{file}…"
+model.errors.space:
+  en: "Not enough disk space: %{needed} GB needed, %{free} GB free"
+  zh-Hant: "磁碟空間不足：還需要 %{needed} GB，只剩 %{free} GB"
+model.errors.checksum:
+  en: "%{file} failed verification and was deleted. Download it again."
+  zh-Hant: "%{file} 驗證失敗，已刪除，請重新下載"
+model.errors.download:
+  en: "Downloading %{file} failed: %{reason}"
+  zh-Hant: "下載 %{file} 失敗：%{reason}"
+model.errors.folder:
+  en: "Cannot read the model folder: %{reason}"
+  zh-Hant: "讀不到模型資料夾：%{reason}"
+models.description:
+  en: "Wan2.2 keyframes with the Flash decoder · Apache-2.0"
+  zh-Hant: "Wan2.2 關鍵幀加 Flash 解碼器 · Apache-2.0"
+models.installed:
+  en: "Installed"
+  zh-Hant: "已安裝"
+models.notInstalled:
+  en: "Not installed"
+  zh-Hant: "未安裝"
+models.downloading:
+  en: "Downloading %{percent}%"
+  zh-Hant: "下載中 %{percent}%"
+models.verifyingPill:
+  en: "Verifying"
+  zh-Hant: "驗證中"
+models.paused:
+  en: "Paused"
+  zh-Hant: "已暫停"
+models.failed:
+  en: "Error"
+  zh-Hant: "發生錯誤"
+models.details:
+  en: "Details"
+  zh-Hant: "詳細資料"
+models.source:
+  en: "Source"
+  zh-Hant: "來源"
+models.location:
+  en: "Location"
+  zh-Hant: "位置"
+models.verify:
+  en: "Verify integrity"
+  zh-Hant: "驗證完整性"
+models.verifyDetail:
+  en: "Check the files against their SHA-256 again"
+  zh-Hant: "重新比對 SHA-256，確認檔案沒有損毀"
+models.verifyAction:
+  en: "Verify"
+  zh-Hant: "驗證"
+models.remove:
+  en: "Move to Trash"
+  zh-Hant: "移到垃圾桶"
+models.removeAction:
+  en: "Remove…"
+  zh-Hant: "移除…"
+models.removeDetail:
+  en: "Frees %{size}; you can download it again later"
+  zh-Hant: "釋放 %{size}，需要時可以再下載"
+models.confirmTitle:
+  en: "Move the model to the Trash?"
+  zh-Hant: "要把模型移到垃圾桶嗎？"
+models.confirmBody:
+  en: "You will need to download %{size} again before upscaling."
+  zh-Hant: "之後放大影片前，需要重新下載 %{size}。"
+models.cancel:
+  en: "Cancel"
+  zh-Hant: "取消"
+models.free:
+  en: "%{size} available on this disk"
+  zh-Hant: "這個磁碟還有 %{size} 可用空間"
+notice.skipped:
+  en: "Skipped %{count} files that are not videos"
+  zh-Hant: "略過 %{count} 個不是影片的檔案"
+notice.unreadable:
+  en: "Could not read: %{files}"
+  zh-Hant: "讀不到：%{files}"
+picker.prompt:
+  en: "Choose videos to upscale"
+  zh-Hant: "選擇要放大的影片"
+queue.title:
+  en: "QUEUE"
+  zh-Hant: "佇列"
+queue.empty:
+  en: "No tasks yet"
+  zh-Hant: "還沒有任務"
+queue.emptyBody:
+  en: "Videos you add run in order"
+  zh-Hant: "加入的影片會依序處理"
+queue.clear:
+  en: "Clear Finished"
+  zh-Hant: "清除已完成"
+queue.count:
+  en: "%{count} tasks"
+  zh-Hant: "%{count} 個任務"
+queue.finishLabel:
+  en: "Queue finishes"
+  zh-Hant: "全部完成時間"
+queue.finishAt:
+  en: "around %{clock}"
+  zh-Hant: "約 %{clock}"
+queue.left:
+  en: "%{time} left"
+  zh-Hant: "剩 %{time}"
+settings.title:
+  en: "Settings"
+  zh-Hant: "設定"
+settings.general:
+  en: "General"
+  zh-Hant: "一般"
+settings.output:
+  en: "Output"
+  zh-Hant: "輸出"
+settings.models:
+  en: "Models"
+  zh-Hant: "模型"
+settings.appearance:
+  en: "Appearance"
+  zh-Hant: "外觀"
+settings.appearanceFooter:
+  en: "Auto follows macOS's light and dark appearance."
+  zh-Hant: "「自動」會跟著 macOS 的淺色與深色外觀切換。"
+settings.auto:
+  en: "Auto"
+  zh-Hant: "自動"
+settings.light:
+  en: "Light"
+  zh-Hant: "淺色"
+settings.dark:
+  en: "Dark"
+  zh-Hant: "深色"
+settings.language:
+  en: "Language"
+  zh-Hant: "語言"
+settings.languageSystem:
+  en: "System"
+  zh-Hant: "跟隨系統"
+settings.languageFooter:
+  en: "System uses the language macOS prefers."
+  zh-Hant: "「跟隨系統」會使用 macOS 偏好的語言。"
+settings.newTasks:
+  en: "New tasks"
+  zh-Hant: "新任務"
+settings.scale:
+  en: "Default scale"
+  zh-Hant: "預設倍率"
+settings.scaleDetail:
+  en: "Queued tasks can still change it"
+  zh-Hant: "排隊中的任務仍可個別調整"
+settings.encoder:
+  en: "Encoder"
+  zh-Hant: "編碼器"
+settings.encoderDetail:
+  en: "VideoToolbox uses Apple silicon's media engine"
+  zh-Hant: "VideoToolbox 使用 Apple 晶片的硬體編碼"
+settings.decoder:
+  en: "Decoder"
+  zh-Hant: "解碼器"
+settings.decoderDetail:
+  en: "How the input video is read"
+  zh-Hant: "讀取原始影片的方式"
+settings.outputFooter:
+  en: "Results are saved beside the original with .x2 or .x4 added, keeping the original audio."
+  zh-Hant: "輸出存在原檔旁，檔名加上 .x2 或 .x4，並保留原本的音訊。"
+toolbar.add:
+  en: "Add Videos"
+  zh-Hant: "加入影片"
+toolbar.scale:
+  en: "New tasks"
+  zh-Hant: "新任務"

@@ -45,6 +45,8 @@ export interface Job {
   options: Options;
   state: JobState;
   preview: Preview | null;
+  /** A small still from the input, for the queue's rows. */
+  thumbnail: string | null;
 }
 
 /** Found on PATH: `cargo install --path crates/relayvsr` puts it there. */
@@ -145,14 +147,27 @@ export async function add(paths: string[], options: Options): Promise<string[]> 
   for (const input of paths) {
     try {
       const info = await probe(input);
-      const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null };
+      const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null };
       jobs.update((list) => [...list, job]);
+      thumbnail(job);
     } catch {
       failed.push(input);
     }
   }
   pump();
   return failed;
+}
+
+/** A still from 30% into the input, so the row shows what the video is before it runs. */
+async function thumbnail(job: Job) {
+  const dir = `${previewRoot}/${job.id}`;
+  const path = `${dir}/thumb.jpg`;
+  const at = (job.info.frames / Math.max(1, job.info.fps)) * 0.3;
+  await fs.mkdir(dir, { recursive: true });
+  const result = await process
+    .run("ffmpeg", ["-v", "error", "-y", "-ss", at.toFixed(2), "-i", job.input, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "3", path])
+    .catch(() => null);
+  if (result?.code === 0) update(job.id, () => ({ thumbnail: path }));
 }
 
 export async function remove(id: string) {
@@ -187,10 +202,13 @@ export function clearFinished() {
 
 const cancelled = new Set<string>();
 
-async function clearPreviews(id: string) {
+async function clearPreviews(id: string, keepThumbnail = false) {
   const dir = `${previewRoot}/${id}`;
   if (!(await fs.exists(dir))) return;
-  for (const name of await fs.readdir(dir)) await fs.unlink(`${dir}/${name}`).catch(() => {});
+  for (const name of await fs.readdir(dir)) {
+    if (keepThumbnail && name === "thumb.jpg") continue;
+    await fs.unlink(`${dir}/${name}`).catch(() => {});
+  }
 }
 
 onReady(pump);
@@ -205,7 +223,7 @@ function pump() {
 async function start(job: Job) {
   const previews = `${previewRoot}/${job.id}`;
   await fs.mkdir(previews, { recursive: true });
-  await clearPreviews(job.id);
+  await clearPreviews(job.id, true);
   const startedAt = Date.now();
   update(job.id, () => ({ state: { kind: "loading", startedAt } }));
   let failure = "";

@@ -1,5 +1,7 @@
 import { signal, computed, View, Text, Image, Scroll, type JSX, type ScrollRef, type ScrollEvent } from "nsh";
 import { Slider } from "nsh/base";
+import { t } from "nsh/i18n";
+import { Icon, Segmented } from "./ui";
 
 export type CompareMode = "split" | "swipe" | "onion";
 
@@ -21,10 +23,10 @@ function fit(size: { width: number; height: number }, aspect: number) {
   return { width, height, left: (size.width - width) / 2, top: (size.height - height) / 2 };
 }
 
-function Badge(props: { text: string; side: "left" | "right" }) {
+function Badge(props: { text: string; side: "left" | "right"; accent?: boolean }) {
   return (
-    <View class={`absolute top-2 ${props.side === "left" ? "left-2" : "right-2"} rounded bg-black/60 px-1.5 py-0.5`}>
-      <Text class="text-[11px] text-white">{props.text}</Text>
+    <View class={`absolute top-3 ${props.side === "left" ? "left-3" : "right-3"} rounded-full px-2.5 py-1 ${props.accent ? "bg-primary" : "bg-neutral-900"}`}>
+      <Text class="text-[11px] font-semibold text-white">{props.text}</Text>
     </View>
   );
 }
@@ -66,7 +68,7 @@ export function Compare(props: { input: () => string; output: () => string; aspe
   const Pane = (pane: { index: number; children: (box: ReturnType<typeof fit>) => JSX.Element }) => (
     // The scroll view stays square: rounded, its corners grow with the zoom. Clipping in a parent
     // instead cuts the zoomed frame back to its unzoomed box, so the rounded backdrop clips nothing.
-    <View class="flex-1 rounded-lg bg-muted">
+    <View class="flex-1 rounded-xl bg-canvas">
       <Scroll
         ref={(ref: ScrollRef) => (panes[pane.index] = ref)}
         testID={`pane-${pane.index}`}
@@ -109,11 +111,11 @@ export function Compare(props: { input: () => string; output: () => string; aspe
     <View class="flex-1 flex-row gap-2">
       <View class="flex-1">
         <Pane index={0}>{(box) => frame(box, props.input)}</Pane>
-        <Badge text="原始" side="left" />
+        <Badge text={t("compare.original")} side="left" />
       </View>
       <View class="flex-1">
         <Pane index={1}>{(box) => frame(box, props.output)}</Pane>
-        <Badge text="RelayVSR" side="left" />
+        <Badge text="RelayVSR" side="left" accent />
       </View>
     </View>
   );
@@ -139,19 +141,20 @@ export function Compare(props: { input: () => string; output: () => string; aspe
                 <View class="absolute left-0 top-0 bottom-0 overflow-hidden" style={{ width: at() }}>
                   {frame({ left: 0, top: 0, width: box.width, height: box.height }, props.input)}
                 </View>
-                <View class="absolute top-0 bottom-0 w-[2px] bg-white" style={{ left: at() - 1 }} />
+                <View class="absolute top-0 bottom-0 w-[2px] bg-white shadow-md" style={{ left: at() - 1 }} />
                 <View
-                  class="absolute size-7 items-center justify-center rounded-full bg-white shadow-md"
-                  style={{ left: at() - 14, top: box.height / 2 - 14 }}
+                  class="absolute size-10 flex-row items-center justify-center gap-1 rounded-full bg-white shadow-lg border border-neutral-200"
+                  style={{ left: at() - 20, top: box.height / 2 - 20 }}
                 >
-                  <Text class="text-[11px] text-neutral-800">◀▶</Text>
+                  <Text class="text-[15px] font-bold text-neutral-600">‹</Text>
+                  <Text class="text-[15px] font-bold text-neutral-600">›</Text>
                 </View>
               </View>
             );
           }}
         </Pane>
-        <Badge text="原始" side="left" />
-        <Badge text="RelayVSR" side="right" />
+        <Badge text={t("compare.original")} side="left" />
+        <Badge text="RelayVSR" side="right" accent />
       </View>
     );
   };
@@ -166,64 +169,65 @@ export function Compare(props: { input: () => string; output: () => string; aspe
           </View>
         )}
       </Pane>
-      <Badge text={`RelayVSR ${Math.round(onion() * 100)}%`} side="left" />
+      <Badge text={`RelayVSR ${Math.round(onion() * 100)}%`} side="left" accent />
     </View>
   );
 
+  const setMode = (value: CompareMode) => {
+    if (mode() === value) return;
+    panes.length = 0;
+    zoom.set(1);
+    mode.set(value);
+  };
+
   return (
-    <View class="flex-1 gap-2">
-      <View class="flex-row items-center gap-3">
-        <View class="flex-row rounded-md bg-muted p-0.5 gap-0.5">
-          {(
-            [
-              ["split", "分割畫面"],
-              ["swipe", "左右拉"],
-              ["onion", "洋蔥皮"],
-            ] as const
-          ).map(([value, label]) => (
-            <View
-              role="button"
-              testID={`mode-${value}`}
-              onPress={() => {
-                if (mode() === value) return;
-                panes.length = 0;
-                zoom.set(1);
-                mode.set(value);
-              }}
-              class={`rounded-[5px] px-2.5 py-1 ${mode() === value ? "bg-background shadow-sm" : "hover:bg-accent"}`}
-            >
-              <Text class={`text-xs ${mode() === value ? "text-foreground font-medium" : "text-muted-foreground"}`}>{label}</Text>
+    <View class="flex-1 gap-3">
+      {mode() === "split" ? <Split /> : mode() === "swipe" ? <Swipe /> : <Onion />}
+      <View class="flex-row items-center gap-3 h-8">
+        <View class="flex-1 flex-row items-center gap-3">
+          {mode() === "onion" ? (
+            <Slider
+              class="w-44 h-5 justify-center"
+              min={0}
+              max={100}
+              value={onion() * 100}
+              onChange={(e) => onion.set((e.value as number) / 100)}
+              trackClass="h-1 rounded-full bg-track"
+              rangeClass="h-1 rounded-full bg-primary"
+              thumbClass="size-4 rounded-full bg-white border border-border shadow-md"
+            />
+          ) : (
+            <Text class="text-[11px] text-muted-foreground line-clamp-1">
+              {mode() === "swipe" ? t("compare.hintSwipe") : t("compare.hint")}
+            </Text>
+          )}
+        </View>
+        <Segmented
+          id="mode"
+          size="md"
+          options={[
+            { value: "split" as const, label: t("compare.split"), icon: "split" },
+            { value: "swipe" as const, label: t("compare.swipe"), icon: "swipe" },
+            { value: "onion" as const, label: t("compare.onion"), icon: "onion" },
+          ]}
+          value={mode}
+          onChange={setMode}
+        />
+        <View class="flex-1 flex-row items-center justify-end gap-1.5">
+          <View class="flex-row items-center rounded-lg bg-segment p-[3px]">
+            <View role="button" testID="zoom-out" accessibilityLabel={t("compare.zoomOut")} onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class="size-[26px] items-center justify-center rounded-md hover:bg-segment-hover">
+              <Icon name="minus" size={14} color="foreground" />
             </View>
-          ))}
-        </View>
-        {mode() === "onion" ? (
-          <Slider
-            class="w-40 h-5 justify-center"
-            min={0}
-            max={100}
-            value={onion() * 100}
-            onChange={(e) => onion.set((e.value as number) / 100)}
-            trackClass="h-1 rounded-full bg-muted"
-            rangeClass="h-1 rounded-full bg-primary"
-            thumbClass="size-4 rounded-full bg-background border border-border shadow-sm"
-          />
-        ) : null}
-        <View class="flex-1" />
-        <View class="flex-row items-center rounded-md bg-secondary">
-          <View role="button" testID="zoom-out" accessibilityLabel="縮小" onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class="px-2.5 py-1 rounded-l-md hover:bg-accent">
-            <Text class="text-xs text-secondary-foreground">−</Text>
+            <Text class="w-12 text-center text-xs font-medium text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
+            <View role="button" testID="zoom-in" accessibilityLabel={t("compare.zoomIn")} onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class="size-[26px] items-center justify-center rounded-md hover:bg-segment-hover">
+              <Icon name="plus" size={14} color="foreground" />
+            </View>
           </View>
-          <Text class="w-12 text-center text-xs text-muted-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
-          <View role="button" testID="zoom-in" accessibilityLabel="放大" onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class="px-2.5 py-1 rounded-r-md hover:bg-accent">
-            <Text class="text-xs text-secondary-foreground">+</Text>
+          <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} onPress={() => zoomAll(1)} class="size-8 items-center justify-center rounded-lg bg-segment hover:bg-segment-hover">
+            <Icon name="fit" size={15} color="foreground" />
           </View>
-        </View>
-        <View role="button" onPress={() => zoomAll(1)} class="rounded-md bg-secondary px-2.5 py-1 hover:bg-accent">
-          <Text class="text-xs text-secondary-foreground">符合視窗</Text>
         </View>
       </View>
-      {mode() === "split" ? <Split /> : mode() === "swipe" ? <Swipe /> : <Onion />}
-      <Text class="text-[11px] text-muted-foreground">觸控板雙指縮放、雙擊放大或還原{mode() === "swipe" ? "，在畫面上拖曳移動分隔線" : ""}</Text>
     </View>
   );
 }
