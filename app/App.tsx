@@ -146,7 +146,7 @@ function JobRow(props: { job: () => Job }) {
       role="button"
       onPress={() => selectedId.set(job().id)}
       onContextMenu={(e) => Menu.popup(menu(), e.pagePosition)}
-      class={`rounded-[10px] p-2 gap-2 border ${isSelected() ? "bg-card border-sidebar-border shadow-sm" : "border-transparent hover:bg-sidebar-hover"}`}
+      class={`rounded-[10px] p-2 gap-2 ${isSelected() ? "bg-card shadow-sm" : "hover:bg-sidebar-hover"}`}
     >
       <View class="flex-row items-center gap-2.5">
         <Thumbnail job={job} />
