@@ -12,6 +12,10 @@ pub enum Error {
     Checkpoint(String),
     #[error("shape: {0}")]
     Shape(String),
+    #[error("video: {0}")]
+    Video(String),
+    #[error(transparent)]
+    System(#[from] std::io::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

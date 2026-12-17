@@ -11,7 +11,7 @@ A port of the RelayVSR inference code in `inference/` to Rust on [mlx-rs](https:
 | Wan KV cache, windowed attention, transformer block | Done, relative L2 error 1.1e-3 (block 0) and 2.6e-3 (block 15) against PyTorch bf16 |
 | Wan conditioning, LQ projection, patch embedding, output head, Euler step | Done; over three consecutive 624x360 keyframes the predicted flow is within 1.1e-2 relative L2 (cosine 0.99994) of PyTorch bf16 |
 | Flash decoder | Done; over the first three frames of a 624x360 window the output is within 52 to 54 dB PSNR of PyTorch bf16 |
-| Streaming driver, video I/O | Not started |
+| Streaming driver, video I/O, command line | Done; a 960x540 clip upscaled by Rust is 41.4 dB from the PyTorch MPS output and 40.6 dB from CUDA, the same as PyTorch MPS against CUDA (40.6 dB) |
 
 Windowed attention in both models runs the fused Metal kernels from `kernels/metal`, which use the M5's neural accelerators through MetalPerformancePrimitives. They do not compile on M1 to M4.
 
@@ -36,6 +36,15 @@ One Flash frame at 540p (token grid 136x240), median of the frames of one window
 
 Priming one keyframe for Flash takes about 0.2 s in Rust.
 
+The whole pipeline on the 80-frame 960x540 clip `inference/clips/demo_540p_5s.mp4`:
+
+| Implementation | Total | Peak GPU memory |
+|---|---|---|
+| PyTorch 2.14.1 MPS | 240 s | 27.3 GiB |
+| Rust | 93.9 s | 23.4 GiB |
+
+A short clip pays for more keyframes per frame: 80 frames need 7 Wan keyframes. A long video needs one per 15 frames, so expect about 0.9 s per 540p frame (an estimate from the per-keyframe and per-frame times above, not measured).
+
 ```bash
 cargo run -p relayvsr --release --example wan_bench -- 540 960 8
 ```
@@ -43,6 +52,18 @@ cargo run -p relayvsr --release --example wan_bench -- 540 960 8
 ```bash
 cargo run -p relayvsr --release --example flash_bench -- 540 960 16
 ```
+
+## Upscaling a video
+
+```bash
+cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
+```
+
+Options: `--seed N` (default 42), `--start-frame N`, `--max-frames N`, and `--weights DIR` (default `inference/weights`). `ffmpeg` and `ffprobe` must be on `PATH`: they decode the input and encode H.264 (CRF 18) with the source's audio for the frames upscaled. Frames stream through one window at a time, so memory does not grow with the video's length.
+
+The Wan noise comes from MLX's generator, so the output is not bit-identical to the PyTorch pipeline's, which draws it from PyTorch's; the two differ about as much as two PyTorch runs with different seeds.
+
+Unlike `inference/`, a run cannot yet resume from segments after an interruption.
 
 ## Build
 

@@ -9,6 +9,8 @@ pub mod error;
 pub mod flash;
 pub mod kernels;
 pub mod nn;
+pub mod pipeline;
+pub mod video;
 pub mod wan;
 
 pub use error::{Error, Result};
