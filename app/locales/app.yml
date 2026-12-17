@@ -49,7 +49,7 @@ empty.drop:
   en: "Release to add them"
   zh-Hant: "放開以加入佇列"
 empty.body:
-  en: "RelayVSR upscales videos and images 2× or 4× and restores their detail. Each result is saved beside its original, and files added together run one after another."
+  en: "RelayVSR upscales videos and images ×2 or ×4 and restores their detail. Each result is saved beside its original, and files added together run one after another."
   zh-Hant: "RelayVSR 會把影片和圖片放大 2 倍或 4 倍，補回細節。輸出存在原檔旁，可以一次加入多個檔案依序處理。"
 empty.choose:
   en: "Choose Files…"
@@ -199,16 +199,16 @@ model.errors.folder:
   en: "Cannot read the model folder: %{reason}"
   zh-Hant: "讀不到模型資料夾：%{reason}"
 models.description4:
-  en: "Runs x4 tasks · Apache-2.0"
+  en: "Runs ×4 tasks · Apache-2.0"
   zh-Hant: "×4 任務使用 · Apache-2.0"
 models.description2:
-  en: "Trained for 2x; runs x2 tasks · Apache-2.0"
+  en: "Trained for ×2; runs ×2 tasks · Apache-2.0"
   zh-Hant: "專為 ×2 訓練，×2 任務使用 · Apache-2.0"
 models.why4:
-  en: "Needed before anything can be upscaled 4x."
+  en: "Needed before anything can be upscaled ×4."
   zh-Hant: "放大 ×4 前需要這個模型。"
 models.why2:
-  en: "Needed before anything can be upscaled 2x."
+  en: "Needed before anything can be upscaled ×2."
   zh-Hant: "放大 ×2 前需要這個模型。"
 models.installed:
   en: "Installed"
@@ -259,10 +259,10 @@ models.confirmTitle:
   en: "Move %{name} to the Trash?"
   zh-Hant: "要把 %{name} 移到垃圾桶嗎？"
 models.confirmBody4:
-  en: "You will need to download %{size} again before upscaling 4x."
+  en: "You will need to download %{size} again before upscaling ×4."
   zh-Hant: "之後放大 ×4 前，需要重新下載 %{size}。"
 models.confirmBody2:
-  en: "You will need to download %{size} again before upscaling 2x."
+  en: "You will need to download %{size} again before upscaling ×2."
   zh-Hant: "之後放大 ×2 前，需要重新下載 %{size}。"
 models.cancel:
   en: "Cancel"
