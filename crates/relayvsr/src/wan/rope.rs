@@ -1,7 +1,6 @@
 //! 3-D rotary position embedding (temporal, height, width), as diffusers' `WanRotaryPosEmbed`.
 
-use mlx_rs::{ops, Array};
-use mlx_rs::ops::indexing::{IndexOp, IntoStrideBy};
+use mlx_rs::Array;
 
 use crate::error::{Error, Result};
 
@@ -89,14 +88,7 @@ pub fn streaming_positions(frame: usize, window: usize, training_frames: usize) 
     (frame - origin, keys)
 }
 
-/// Rotate interleaved channel pairs of `x` `[B, N, heads, D]`; returns `x`'s dtype.
+/// Rotate interleaved channel pairs of `x` `[B, N, heads, D]` in float32; returns `x`'s dtype.
 pub fn apply_rotary(x: &Array, cos: &Array, sin: &Array) -> Result<Array> {
-    let even = x.index((.., .., .., (0..).stride_by(2)));
-    let odd = x.index((.., .., .., (1..).stride_by(2)));
-    let cos = cos.index((.., .., .., (0..).stride_by(2)));
-    let sin = sin.index((.., .., .., (1..).stride_by(2)));
-    let rotated_even = even.multiply(&cos)?.subtract(&odd.multiply(&sin)?)?;
-    let rotated_odd = even.multiply(&sin)?.add(&odd.multiply(&cos)?)?;
-    let pairs = ops::stack(&[rotated_even, rotated_odd], -1)?;
-    Ok(pairs.reshape(x.shape())?.as_dtype(x.dtype())?)
+    crate::kernels::rotary(x, cos, sin)
 }

@@ -120,5 +120,5 @@ impl Conv2d {
 
 /// `nn.GELU(approximate="tanh")`, evaluated in float32 like PyTorch's half-precision kernels.
 pub fn gelu_tanh(x: &Array) -> Result<Array> {
-    Ok(mlx_rs::nn::gelu_approximate(x.as_dtype(Dtype::Float32)?)?.as_dtype(x.dtype())?)
+    crate::kernels::gelu_tanh(x)
 }

@@ -3,12 +3,12 @@
 //! each modulated by the timestep embedding. Dtype handling follows the PyTorch block:
 //! norms and modulation in float32, projections in the model dtype.
 
-use mlx_rs::{fast, nn::gelu_approximate, Array, Dtype};
+use mlx_rs::{fast, Array, Dtype};
 
 use crate::checkpoint::Checkpoint;
 use crate::config::WanConfig;
 use crate::error::Result;
-use crate::nn::{Fp32LayerNorm, Linear, RmsNorm};
+use crate::nn::{gelu_tanh, Fp32LayerNorm, Linear, RmsNorm};
 use crate::wan::cache::SelfAttentionCache;
 use crate::wan::rope::apply_rotary;
 use crate::wan::window_attention::WindowPlan;
@@ -158,7 +158,7 @@ impl WanBlock {
 
         // Feed-forward with tanh GELU.
         let x = modulate(self.norm3.forward(&hidden)?, &c_scale, &c_shift)?;
-        let inner = gelu_approximate(self.ffn_in.forward(&x)?.as_dtype(Dtype::Float32)?)?.as_dtype(dtype)?;
+        let inner = gelu_tanh(&self.ffn_in.forward(&x)?)?;
         let out = self.ffn_out.forward(&inner)?.as_dtype(Dtype::Float32)?;
         Ok(hidden.as_dtype(Dtype::Float32)?.add(&out.multiply(&c_gate)?)?.as_dtype(dtype)?)
     }

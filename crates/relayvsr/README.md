@@ -59,7 +59,18 @@ cargo run -p relayvsr --release --example flash_bench -- 540 960 16
 cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 ```
 
-Options: `--seed N` (default 42), `--start-frame N`, `--max-frames N`, and `--weights DIR` (default `inference/weights`). `ffmpeg` and `ffprobe` must be on `PATH`: they decode the input and encode H.264 (CRF 18) with the source's audio for the frames upscaled. Frames stream through one window at a time, so memory does not grow with the video's length.
+`ffmpeg` and `ffprobe` must be on `PATH`: they decode the input and encode the output with the source's audio for the frames upscaled. Frames stream through one window at a time, so memory does not grow with the video's length.
+
+| Option | Meaning |
+|---|---|
+| `--scale 2\|4` | Output size. 2 halves the model's 4x output with Lanczos. Default 4. |
+| `--encoder x264\|h264-videotoolbox\|hevc-videotoolbox` | libx264 at CRF 18 (default), or Apple's hardware encoders at constant quality 75. On the 540p demo's 4K output HEVC at quality 75 is 49 dB from the frames against 51 dB for x264, at two thirds of the size. |
+| `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
+| `--seed N` | Wan noise seed. Default 42. |
+| `--start-frame N`, `--max-frames N` | Upscale part of the input. |
+| `--weights DIR` | Folder with `wan.safetensors` and `flash.safetensors`. Default `inference/weights`. |
+| `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, or `error` before a non-zero exit. |
+| `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
 
 The Wan noise comes from MLX's generator, so the output is not bit-identical to the PyTorch pipeline's, which draws it from PyTorch's; the two differ about as much as two PyTorch runs with different seeds.
 

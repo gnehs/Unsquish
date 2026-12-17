@@ -25,9 +25,10 @@ pub struct Upscaler<'a> {
     width: usize,
 }
 
-/// One input frame, normalized to [-1, 1] and padded: `[1, H', W', 3]`.
+/// One input frame as given, and normalized to [-1, 1] and padded: `[1, H', W', 3]`.
 struct Frame {
     index: usize,
+    rgb: Vec<u8>,
     pixels: Array,
 }
 
@@ -91,14 +92,14 @@ impl<'a> Upscaler<'a> {
         Self { wan, flash, window_size: 16, seed, height, width }
     }
 
-    fn frame(&self, index: usize, rgb: &[u8]) -> Result<Frame> {
+    fn frame(&self, index: usize, rgb: Vec<u8>) -> Result<Frame> {
         if rgb.len() != self.height * self.width * 3 {
             return Err(Error::Video("frame size does not match the stream".into()));
         }
         let shape = [1, self.height as i32, self.width as i32, 3];
-        let pixels = Array::from_slice(rgb, &shape).as_dtype(self.flash.dtype())?;
+        let pixels = Array::from_slice(&rgb, &shape).as_dtype(self.flash.dtype())?;
         let pixels = pixels.divide(Array::from_f32(127.5))?.subtract(Array::from_f32(1.0))?;
-        Ok(Frame { index, pixels: pad_replicate(&pixels, PAD_STRIDE)? })
+        Ok(Frame { index, rgb, pixels: pad_replicate(&pixels, PAD_STRIDE)? })
     }
 
     fn keyframe(&self, wan: &mut WanStream, frame: &Frame) -> Result<Keyframe> {
@@ -123,14 +124,14 @@ impl<'a> Upscaler<'a> {
         Ok(rgb.as_slice::<u8>().to_vec())
     }
 
-    /// Upscale `frames` (RGB24, `[H, W, 3]`) in order, passing each result with its index
-    /// to `emit`. Memory holds one window of input frames.
+    /// Upscale `frames` (RGB24, `[H, W, 3]`) in order, passing each frame's index, input and
+    /// result to `emit`. Memory holds one window of input frames.
     pub fn run(
         &self,
         frames: impl IntoIterator<Item = Result<Vec<u8>>>,
-        mut emit: impl FnMut(usize, Vec<u8>) -> Result<()>,
+        mut emit: impl FnMut(usize, &[u8], Vec<u8>) -> Result<()>,
     ) -> Result<()> {
-        let mut frames = frames.into_iter().enumerate().map(|(i, rgb)| self.frame(i, &rgb?));
+        let mut frames = frames.into_iter().enumerate().map(|(i, rgb)| self.frame(i, rgb?));
         let Some(first) = frames.next().transpose()? else {
             return Err(Error::Video("the input has no frames".into()));
         };
@@ -156,7 +157,7 @@ impl<'a> Upscaler<'a> {
                 let prediction = self.flash.decode(&mut stream, &frame.pixels)?;
                 // The window's first frame was the previous window's last; it only refills history.
                 if first_window || offset > 0 {
-                    emit(frame.index, self.to_rgb(&prediction)?)?;
+                    emit(frame.index, &frame.rgb, self.to_rgb(&prediction)?)?;
                 }
             }
             first_window = false;
