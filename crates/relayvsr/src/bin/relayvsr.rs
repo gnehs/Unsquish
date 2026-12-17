@@ -1,6 +1,10 @@
-//! Upscale a video with RelayVSR.
+//! Upscale a video or an image with RelayVSR.
 //!
 //!     relayvsr <input> <output.mp4> [options]
+//!     relayvsr <input.jpg> <output.png> [options]
+//!
+//! An image is a one-frame stream: its own Wan keyframe conditions both ends of the Flash
+//! window that decodes it.
 //!
 //! With `--progress json`, stdout carries one JSON event per line for a front end:
 //! `start`, `progress`, `preview` and `done`, or `error` before a non-zero exit.
@@ -17,7 +21,7 @@ use mlx_rs::Dtype;
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::pipeline::Upscaler;
-use relayvsr::video::{probe, AudioSource, Decoder, Encoder, FrameReader, FrameWriter};
+use relayvsr::video::{is_image, probe, read_image, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
@@ -192,8 +196,86 @@ impl Previews {
     }
 }
 
+/// Peak memory footprint of upscaling one image, in GiB: a line through runs at 1920x1080 and
+/// 2560x1440 on an M5 Pro (20.4 and 27.4 GiB on the 2x model, 34.1 and 49.4 GiB on the 4x).
+fn image_footprint_gib(model_scale: usize, width: usize, height: usize) -> f64 {
+    let megapixels = (width * height) as f64 / 1e6;
+    match model_scale {
+        2 => 11.0 + 4.5 * megapixels,
+        _ => 14.6 + 9.4 * megapixels,
+    }
+}
+
+/// An image too large for this Mac's memory; `--progress json` reports it with code
+/// `image_too_large` and these fields, so a front end can word it.
+#[derive(Debug)]
+struct ImageTooLarge {
+    needed_gb: f64,
+    installed_gb: f64,
+    fits_megapixels: f64,
+    model_scale: usize,
+    size: (usize, usize),
+}
+
+impl std::fmt::Display for ImageTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let Self { needed_gb, installed_gb, fits_megapixels, model_scale, size: (w, h) } = self;
+        write!(
+            f,
+            "a {w}x{h} image needs about {needed_gb:.0} GB of memory on the {model_scale}x model, more than this Mac's \
+{installed_gb:.0} GB allows; images up to about {fits_megapixels:.1} megapixels fit"
+        )
+    }
+}
+
+impl std::error::Error for ImageTooLarge {}
+
+/// Refuse an image that would need more than 80% of this Mac's memory, which would swap or
+/// be killed partway, and say how large an image fits.
+fn check_image_memory(model_scale: usize, width: usize, height: usize) -> Result<(), ImageTooLarge> {
+    let installed = Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
+        .map(|bytes| bytes / (1u64 << 30) as f64);
+    let Some(installed) = installed else { return Ok(()) };
+    let (needed, budget) = (image_footprint_gib(model_scale, width, height), 0.8 * installed);
+    if needed <= budget {
+        return Ok(());
+    }
+    let fits = (budget - image_footprint_gib(model_scale, 0, 0)) / (image_footprint_gib(model_scale, 1000, 1000) - image_footprint_gib(model_scale, 0, 0));
+    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, model_scale, size: (width, height) })
+}
+
+/// Where the upscaled frames go: an MP4, or one image.
+enum Output {
+    Video(FrameWriter),
+    Image(ImageWriter),
+}
+
+impl Output {
+    fn write(&mut self, frame: Vec<u8>) -> relayvsr::error::Result<()> {
+        match self {
+            Self::Video(writer) => writer.write(frame),
+            Self::Image(writer) => writer.write(frame),
+        }
+    }
+
+    fn finish(self) -> relayvsr::error::Result<()> {
+        match self {
+            Self::Video(writer) => writer.finish(),
+            Self::Image(writer) => writer.finish(),
+        }
+    }
+}
+
 fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::Error>> {
-    let info = probe(&args.input)?;
+    let image = if is_image(&args.input) { Some(read_image(&args.input)?) } else { None };
+    let info = match &image {
+        Some(image) => VideoInfo { width: image.width, height: image.height, frame_rate: "1".into(), fps: 1.0, frames: Some(1), audio_codec: None },
+        None => probe(&args.input)?,
+    };
     let available = info.frames.map(|n| n.saturating_sub(args.start_frame));
     let total = match (available, args.max_frames) {
         (Some(n), Some(max)) => Some(n.min(max)),
@@ -205,6 +287,9 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     let native_x2 = ["wan_x2", "flash_x2"].map(|name| args.weights.join(format!("{name}.safetensors")));
     let suffix = if scale == 2 && native_x2.iter().all(|path| path.exists()) { "_x2" } else { "" };
     let model_scale = if suffix.is_empty() { 4 } else { 2 };
+    if image.is_some() {
+        check_image_memory(model_scale, info.width, info.height)?;
+    }
     reporter.event(
         json!({
             "event": "start",
@@ -216,24 +301,34 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             "model_scale": model_scale,
             "fps": info.fps,
             "output": args.output,
+            "image": image.is_some(),
         }),
         || format!("{}x{} at {} fps, {} frames", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string())),
-    );    let wan = WanModel::load(&mut Checkpoint::open(args.weights.join(format!("wan{suffix}.safetensors")))?)?;
+    );
+    let wan = WanModel::load(&mut Checkpoint::open(args.weights.join(format!("wan{suffix}.safetensors")))?)?;
     let flash = FlashModel::load(&mut Checkpoint::open(args.weights.join(format!("flash{suffix}.safetensors")))?, Dtype::Bfloat16)?;
     let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed)?;
 
-    let frames = FrameReader::open(&args.input, &info, args.decoder)?
-        .skip(args.start_frame)
-        .take(args.max_frames.unwrap_or(usize::MAX));
-    let audio = info.audio_codec.as_deref().map(|codec| AudioSource {
-        path: &args.input,
-        codec,
-        start_seconds: args.start_frame as f64 / info.fps,
-        duration_seconds: args.max_frames.map(|n| n as f64 / info.fps),
-    });
     let frame = (model_scale * info.width, model_scale * info.height);
     let size = (scale * info.width, scale * info.height);
-    let mut writer = FrameWriter::create(&args.output, frame, size, &info.frame_rate, audio, args.encoder)?;
+    let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
+        Some(image) => {
+            let alpha = image.alpha.then_some(args.input.as_path());
+            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(ImageWriter::create(&args.output, frame, size, alpha)?))
+        }
+        None => {
+            let frames = FrameReader::open(&args.input, &info, args.decoder)?
+                .skip(args.start_frame)
+                .take(args.max_frames.unwrap_or(usize::MAX));
+            let audio = info.audio_codec.as_deref().map(|codec| AudioSource {
+                path: &args.input,
+                codec,
+                start_seconds: args.start_frame as f64 / info.fps,
+                duration_seconds: args.max_frames.map(|n| n as f64 / info.fps),
+            });
+            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, frame, size, &info.frame_rate, audio, args.encoder)?))
+        }
+    };
     let mut previews = match &args.preview_dir {
         Some(dir) => {
             std::fs::create_dir_all(dir)?;
@@ -291,7 +386,14 @@ fn main() {
     };
     let reporter = Arc::new(Reporter { json: args.json });
     if let Err(error) = run(&args, reporter.clone()) {
-        reporter.event(json!({"event": "error", "message": error.to_string()}), || format!("error: {error}"));
+        let mut event = json!({"event": "error", "message": error.to_string()});
+        if let Some(e) = error.downcast_ref::<ImageTooLarge>() {
+            event["code"] = json!("image_too_large");
+            event["needed_gb"] = json!(e.needed_gb.round());
+            event["installed_gb"] = json!(e.installed_gb.round());
+            event["fits_megapixels"] = json!((e.fits_megapixels * 10.0).floor() / 10.0);
+        }
+        reporter.event(event, || format!("error: {error}"));
         std::process::exit(1);
     }
 }

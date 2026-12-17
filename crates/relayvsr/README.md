@@ -80,6 +80,25 @@ The Wan noise comes from MLX's generator, so the output is not bit-identical to 
 
 Unlike `inference/`, a run cannot yet resume from segments after an interruption.
 
+## Upscaling an image
+
+```bash
+cargo run -p relayvsr --release --bin relayvsr -- photo.jpg photo.x4.png
+```
+
+An input ending in `.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`, `.webp`, `.avif`, `.bmp`, `.tif` or `.tiff` is read as an image, turned upright by its EXIF orientation. It runs as a one-frame stream: Wan draws its keyframe and Flash decodes the frame with that keyframe at both ends of the window. The output's extension picks the format. A PNG keeps the source's transparency, its alpha channel upscaled with Lanczos. `--scale`, `--seed`, `--weights` and `--progress` work as for a video.
+
+Memory grows with the image's size rather than staying flat as a video's does:
+
+| Input | 2x model | 4x model |
+|---|---|---|
+| 960x540 | 2.8 s, 13 GiB GPU peak | 5.2 s, 14 GiB |
+| 1920x1080 | 8.4 s, 20 GiB process peak | 25 s, 34 GiB |
+| 2560x1440 | 15 s, 27 GiB | 40 s, 49 GiB |
+| 3840x2160 | 34 s, 48 GiB | too large for 64 GB |
+
+Before loading the models, the command estimates the peak from a line through the 1920x1080 and 2560x1440 runs and refuses an image that would need more than 80% of the Mac's memory. With `--progress json` the `error` event then carries `"code": "image_too_large"` with `needed_gb`, `installed_gb` and `fits_megapixels`.
+
 ## Build
 
 mlx-rs compiles MLX from source, which needs Xcode's Metal Toolchain:

@@ -303,3 +303,136 @@ impl Drop for FrameWriter {
         }
     }
 }
+
+/// File extensions read as a still image rather than a video.
+pub const IMAGE_EXTENSIONS: [&str; 10] = ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "bmp", "tif", "tiff"];
+
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// A still image decoded to RGB24, turned upright as its EXIF orientation says.
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+    /// Whether the source has an alpha channel, which [`ImageWriter`] carries over.
+    pub alpha: bool,
+}
+
+/// Decode the first frame of `path` through ffmpeg as a PPM, whose header gives the size
+/// after rotation (ffprobe reports it before).
+pub fn read_image(path: &Path) -> Result<Image> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "ppm", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
+    if !output.status.success() {
+        return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+    }
+    let data = output.stdout;
+    // "P6", width, height and maxval, each followed by one whitespace byte.
+    let mut fields = vec![];
+    let mut start = 0;
+    for (i, &b) in data.iter().enumerate() {
+        if b.is_ascii_whitespace() {
+            if i > start {
+                fields.push(std::str::from_utf8(&data[start..i]).unwrap_or_default().to_owned());
+            }
+            start = i + 1;
+            if fields.len() == 4 {
+                break;
+            }
+        }
+    }
+    let parse = |s: &str| s.parse::<usize>().map_err(|_| Error::Video(format!("{} is not an image ffmpeg can read", path.display())));
+    let [magic, width, height, maxval] = &fields[..] else {
+        return Err(Error::Video(format!("{} is not an image ffmpeg can read", path.display())));
+    };
+    let (width, height) = (parse(width)?, parse(height)?);
+    let rgb = data.get(start..start + width * height * 3).map(<[u8]>::to_vec);
+    let (Some(rgb), "P6", "255") = (rgb, magic.as_str(), maxval.as_str()) else {
+        return Err(Error::Video(format!("{} decoded to an unexpected PPM", path.display())));
+    };
+    let pix_fmt = probe_entries(path, "v:0", "stream=pix_fmt")?.into_iter().next().unwrap_or_default();
+    let alpha = pix_fmt == "pal8" || ["rgba", "bgra", "argb", "abgr", "ya", "yuva", "gbrap"].iter().any(|p| pix_fmt.starts_with(p));
+    Ok(Image { width, height, rgb, alpha })
+}
+
+/// Writes one upscaled frame as an image whose format follows the output's extension. As with
+/// [`FrameWriter`], the file appears at its final path only once it is complete.
+pub struct ImageWriter {
+    output: PathBuf,
+    frame: (usize, usize),
+    size: (usize, usize),
+    /// The source image, whose alpha channel is upscaled with Lanczos and put back.
+    alpha_source: Option<PathBuf>,
+    rgb: Option<Vec<u8>>,
+}
+
+impl ImageWriter {
+    /// A frame of `frame` size (width, height) is written at `size`, resized with Lanczos when
+    /// the two differ.
+    pub fn create(output: &Path, frame: (usize, usize), size: (usize, usize), alpha_source: Option<&Path>) -> Result<Self> {
+        if !is_image(output) {
+            return Err(Error::Video(format!("{} needs an image extension such as .png", output.display())));
+        }
+        Ok(Self { output: output.to_owned(), frame, size, alpha_source: alpha_source.map(Path::to_owned), rgb: None })
+    }
+
+    pub fn write(&mut self, frame: Vec<u8>) -> Result<()> {
+        if frame.len() != self.frame.0 * self.frame.1 * 3 || self.rgb.is_some() {
+            return Err(Error::Video("an image takes one frame of the model's size".into()));
+        }
+        self.rgb = Some(frame);
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<()> {
+        let rgb = self.rgb.ok_or_else(|| Error::Video("no frame to write".into()))?;
+        let extension = self.output.extension().and_then(|e| e.to_str()).unwrap_or("png");
+        let partial = self.output.with_extension(format!("partial.{extension}"));
+        let (w, h) = self.size;
+        let jpeg = matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg");
+        let mut command = Command::new("ffmpeg");
+        command
+            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
+            .args(["-s", &format!("{}x{}", self.frame.0, self.frame.1), "-i", "-"]);
+        let resize = format!("scale={w}:{h}:flags=lanczos");
+        match self.alpha_source.as_ref().filter(|_| !jpeg) {
+            Some(source) => {
+                command.arg("-i").arg(source).args([
+                    "-filter_complex",
+                    &format!("[0:v]{resize},format=rgba[c];[1:v]format=rgba,alphaextract,{resize}[a];[c][a]alphamerge"),
+                ]);
+            }
+            None => {
+                command.args(["-vf", &resize]);
+            }
+        }
+        if jpeg {
+            command.args(["-q:v", "2"]);
+        }
+        let output = command
+            .args(["-frames:v", "1", "-update", "1"])
+            .arg(&partial)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                child.stdin.take().unwrap().write_all(&rgb)?;
+                child.wait_with_output()
+            })
+            .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
+        if !output.status.success() {
+            let _ = std::fs::remove_file(&partial);
+            return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+        }
+        Ok(std::fs::rename(&partial, &self.output)?)
+    }
+}
