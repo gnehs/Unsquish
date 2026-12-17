@@ -60,7 +60,7 @@ class _VariantSpec:
 
 
 class _LRFrameEncoder(nn.Module):
-    """Encode an LR frame into normalized tokens at 1/4 resolution."""
+    """Encode an LR frame into normalized tokens at 1/4 (4x) or 1/8 (2x) resolution."""
 
     def __init__(
         self,
@@ -68,6 +68,7 @@ class _LRFrameEncoder(nn.Module):
         dim: int,
         channels: tuple[int, int, int],
         norm_eps: float,
+        strides: tuple[int, int, int] = (2, 2, 1),
     ) -> None:
         super().__init__()
         if len(channels) != 3 or any(channel <= 0 for channel in channels):
@@ -77,7 +78,7 @@ class _LRFrameEncoder(nn.Module):
 
         layers: list[nn.Module] = []
         in_channels = 3
-        for out_channels, stride in zip(channels, (2, 2, 1), strict=True):
+        for out_channels, stride in zip(channels, strides, strict=True):
             layers.extend(
                 [
                     nn.Conv2d(
@@ -722,7 +723,7 @@ class FlashVSRConditionNet(nn.Module):
         self.window_size = window_size
         self.gradient_checkpointing = gradient_checkpointing
         self.upscale_factor = upscale_factor
-        self.encoder_downsample_factor = 4
+        self.encoder_downsample_factor = 16 // upscale_factor
         self.pixel_shuffle_factor = self.encoder_downsample_factor * upscale_factor
 
         rope = _RotaryEmbedding3D(theta=rope_theta)
@@ -737,6 +738,7 @@ class FlashVSRConditionNet(nn.Module):
             dim=dim,
             channels=encoder_channels,
             norm_eps=norm_eps,
+            strides=(2, 2, self.encoder_downsample_factor // 4),
         )
         self.condition_encoder = _ConditionEncoder(
             latent_channels=condition_channels,
@@ -823,7 +825,8 @@ class FlashVSRConditionNet(nn.Module):
         """Create a fresh LR history using two independently prepared endpoints."""
         if self.training or self.condition_mode != "endpoints":
             raise RuntimeError("begin_stream requires eval() and endpoint mode.")
-        expected = ((input_height + 3) // 4, (input_width + 3) // 4)
+        d = self.encoder_downsample_factor
+        expected = (-(-input_height // d), -(-input_width // d))
         if total_frames < 2 or start.owner != id(self) or end.owner != id(self):
             raise ValueError("Invalid frame count or prepared condition owner.")
         if (start.height, start.width) != expected or (
@@ -862,7 +865,8 @@ class FlashVSRConditionNet(nn.Module):
             raise ValueError("RoPE preparation requires eval() and at least 2 frames.")
         parameter = next(self.parameters())
         self.backbone._inference_rope_plans = {}
-        h, w = (height + 3) // 4, (width + 3) // 4
+        d = self.encoder_downsample_factor
+        h, w = -(-height // d), -(-width // d)
         for index in range(min(total_frames, self.window_size)):
             self.backbone._build_video_rope(
                 frame_index=index,
@@ -934,7 +938,8 @@ class FlashVSRConditionNet(nn.Module):
         )
 
         # Preserve the caller's size in stream state; pad only the model input.
-        pad_h, pad_w = (-height) % 4, (-width) % 4
+        d = self.encoder_downsample_factor
+        pad_h, pad_w = (-height) % d, (-width) % d
         if pad_h or pad_w:
             lr_frame = F.pad(lr_frame, (0, pad_w, 0, pad_h), mode="replicate")
         token_height = (height + pad_h) // self.encoder_downsample_factor

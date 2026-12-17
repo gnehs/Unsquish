@@ -100,7 +100,7 @@ class CollaborativeFrameStream:
     @torch.no_grad()
     def prepare(self, height, width):
         patch = self.wan.config.patch_size
-        stride = 16 * max(int(patch[1]), int(patch[2])) // 4
+        stride = max(int(patch[1]), int(patch[2])) * 16 // self.flash.upscale_factor
         geometry = (
             height + (-height) % stride,
             width + (-width) % stride,
@@ -129,7 +129,7 @@ class CollaborativeFrameStream:
         shape = tuple(first.rgb.shape)
         h, w = shape[-2:]
         patch = self.wan.config.patch_size
-        stride = 16 * max(int(patch[1]), int(patch[2])) // 4
+        stride = max(int(patch[1]), int(patch[2])) * 16 // self.flash.upscale_factor
         ph, pw = h + (-h) % stride, w + (-w) % stride
         self.prepare(h, w)
         wan_state = self.pipeline.create_streaming_state(self.wan)
@@ -150,13 +150,14 @@ class CollaborativeFrameStream:
             )
             span = DeviceSpan(self.device)
             native = prepare_lr(packet.rgb, device=self.device, dtype=self.dtype, stride=stride)
-            upsampled = F.interpolate(native, scale_factor=4, mode="bilinear", align_corners=False)
+            scale = self.flash.upscale_factor
+            upsampled = native if scale == 2 else F.interpolate(native, scale_factor=4, mode="bilinear", align_corners=False)
             pending_timings.append(("wan_input", span.finish()))
             span = DeviceSpan(self.device)
             latent = self.pipeline.sample_streaming_latent_step(
                 model=self.wan,
                 lq_frame=upsampled.unsqueeze(2),
-                spatial_scale_factor=16,
+                spatial_scale_factor=8 if scale == 2 else 16,
                 prompt_embeds=self.prompt,
                 streaming_state=wan_state,
                 generator=generator,
@@ -235,7 +236,7 @@ class CollaborativeFrameStream:
                     pending_timings.clear()
                     yield OutputFrame(
                         packet.index,
-                        prediction[..., : h * 4, : w * 4],
+                        prediction[..., : h * self.flash.upscale_factor, : w * self.flash.upscale_factor],
                         packet.source_time,
                         packet.arrival_time,
                         start.index,

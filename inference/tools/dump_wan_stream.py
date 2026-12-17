@@ -26,7 +26,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--keyframes", type=int, default=3)
     parser.add_argument("--device", default="mps")
-    args = parser.parse_args()
+    # Anything else, such as --wan-checkpoint and --flash-checkpoint, goes to inference.py.
+    args, passthrough = parser.parse_known_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     cpu = lambda t: t.detach().contiguous().cpu()  # noqa: E731
@@ -81,6 +82,7 @@ def main():
         "inference.py", "--input", str(args.input), "--output", str(args.out / "run.mp4"),
         "--device", args.device, "--max-frames", str(frames), "--overwrite",
         "--segment-frames", str(15 * ((frames + 14) // 15)),
+        *passthrough,
     ]
     inference.main(inference.parse_args())
 
