@@ -28,10 +28,11 @@ import upload from "./icons/upload.svg";
 import clock from "./icons/clock.svg";
 import gauge from "./icons/gauge.svg";
 import sparkles from "./icons/sparkles.svg";
+import image from "./icons/image.svg";
 
 export const icons = {
   plus, minus, settings, x, retry, trash, folder, external, pause, play, fit, split, swipe, onion,
-  download, check, alert, globe, sun, sliders, model, film, shield, upload, clock, gauge, sparkles,
+  download, check, alert, globe, sun, sliders, model, film, shield, upload, clock, gauge, sparkles, image,
 };
 export type IconName = keyof typeof icons;
 type Color = { [K in keyof Tokens]: Tokens[K] extends string ? K : never }[keyof Tokens];

@@ -43,17 +43,17 @@ encoder.x264:
   en: "H.264 · x264 (software, larger files)"
   zh-Hant: "H.264 · x264（軟體，檔案較大）"
 empty.title:
-  en: "Drop videos here"
-  zh-Hant: "把影片拖到這裡"
+  en: "Drop videos or images here"
+  zh-Hant: "把影片或圖片拖到這裡"
 empty.drop:
   en: "Release to add them"
   zh-Hant: "放開以加入佇列"
 empty.body:
-  en: "RelayVSR upscales videos 2× or 4× and restores their detail. Each result is saved beside its original, and videos added together run one after another."
-  zh-Hant: "RelayVSR 會把影片放大 2 倍或 4 倍，補回細節。輸出存在原檔旁，可以一次加入多支影片依序處理。"
+  en: "RelayVSR upscales videos and images 2× or 4× and restores their detail. Each result is saved beside its original, and files added together run one after another."
+  zh-Hant: "RelayVSR 會把影片和圖片放大 2 倍或 4 倍，補回細節。輸出存在原檔旁，可以一次加入多個檔案依序處理。"
 empty.choose:
-  en: "Choose Videos…"
-  zh-Hant: "選擇影片…"
+  en: "Choose Files…"
+  zh-Hant: "選擇檔案…"
 empty.change:
   en: "Change"
   zh-Hant: "變更"
@@ -133,8 +133,8 @@ menu.file:
   en: "File"
   zh-Hant: "檔案"
 menu.add:
-  en: "Add Videos…"
-  zh-Hant: "加入影片…"
+  en: "Add Files…"
+  zh-Hant: "加入檔案…"
 menu.edit:
   en: "Edit"
   zh-Hant: "編輯"
@@ -271,14 +271,14 @@ models.free:
   en: "%{size} available on this disk"
   zh-Hant: "這個磁碟還有 %{size} 可用空間"
 notice.skipped:
-  en: "Skipped %{count} files that are not videos"
-  zh-Hant: "略過 %{count} 個不是影片的檔案"
+  en: "Skipped %{count} files that are not videos or images"
+  zh-Hant: "略過 %{count} 個不是影片或圖片的檔案"
 notice.unreadable:
   en: "Could not read: %{files}"
   zh-Hant: "讀不到：%{files}"
 picker.prompt:
-  en: "Choose videos to upscale"
-  zh-Hant: "選擇要放大的影片"
+  en: "Choose videos or images to upscale"
+  zh-Hant: "選擇要放大的影片或圖片"
 queue.title:
   en: "QUEUE"
   zh-Hant: "佇列"
@@ -286,8 +286,8 @@ queue.empty:
   en: "No tasks yet"
   zh-Hant: "還沒有任務"
 queue.emptyBody:
-  en: "Videos you add run in order"
-  zh-Hant: "加入的影片會依序處理"
+  en: "Videos and images you add run in order"
+  zh-Hant: "加入的影片和圖片會依序處理"
 queue.clear:
   en: "Clear Finished"
   zh-Hant: "清除已完成"
@@ -364,8 +364,23 @@ settings.outputFooter:
   en: "Results are saved beside the original with .x2 or .x4 added, keeping the original audio."
   zh-Hant: "輸出存在原檔旁，檔名加上 .x2 或 .x4，並保留原本的音訊。"
 toolbar.add:
-  en: "Add Videos"
-  zh-Hant: "加入影片"
+  en: "Add"
+  zh-Hant: "加入"
 toolbar.scale:
   en: "New tasks"
   zh-Hant: "新任務"
+job.image:
+  en: "Image"
+  zh-Hant: "圖片"
+job.upscalingImage:
+  en: "Upscaling · about %{time} left"
+  zh-Hant: "放大中 · 約剩 %{time}"
+job.doneImage:
+  en: "Done in %{time}"
+  zh-Hant: "完成，用時 %{time}"
+live.image:
+  en: "Wan is drawing the keyframe, then Flash decodes it…"
+  zh-Hant: "Wan 正在畫關鍵幀，接著由 Flash 解碼…"
+job.imageTooLarge:
+  en: "Too large for this Mac's memory: it needs about %{needed} GB of %{installed} GB. Try ×2, or an image under %{fits} megapixels."
+  zh-Hant: "超出這台 Mac 的記憶體：需要約 %{needed} GB，本機只有 %{installed} GB。可以改用 ×2，或縮到 %{fits} 百萬像素以下。"

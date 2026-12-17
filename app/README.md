@@ -1,12 +1,15 @@
 # Unsquish app
 
-A Mac app for upscaling videos with RelayVSR, built with [nsh](https://nsh.dev/). It queues
-videos and runs them one at a time through the `relayvsr` command in `crates/relayvsr`.
+A Mac app for upscaling videos and images with RelayVSR, built with [nsh](https://nsh.dev/). It
+queues them and runs them one at a time through the `relayvsr` command in `crates/relayvsr`.
 
-- **Batch queue.** Drop videos on the window or choose them with "加入影片". New tasks take the
-  scale set in the toolbar; a queued task can still switch between x2 and x4. Each result is
-  written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`. Rows show a still from the
-  video, and right-clicking a row shows it in Finder, retries, cancels or removes it.
+- **Batch queue.** Drop videos or images on the window or choose them with "加入". New tasks take
+  the scale set in the toolbar; a queued task can still switch between x2 and x4. Each result is
+  written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`. An image becomes
+  `<name>.x4.jpg` if it was a JPEG and `<name>.x4.png` otherwise (keeping transparency), with the
+  source's extension added to the name when two inputs would write the same file. Rows show a
+  still from the input, and right-clicking a row shows it in Finder, retries, cancels or removes
+  it.
 - **Countdown.** Each task shows its frames, speed in frames per second and time left, from the
   command's own estimate once it runs. The sidebar shows when the whole queue will finish,
   estimating queued tasks from the speed measured so far per input megapixel. The Dock icon shows
@@ -15,6 +18,7 @@ videos and runs them one at a time through the `relayvsr` command in `crates/rel
   trackpad (pinch, double-click, or the − and + buttons) in three views: 分割畫面 (side by side,
   zoomed together), 左右拉 (drag the divider across one image) and 洋蔥皮 (fade between them).
   "暫停更新" holds a frame to look at. A finished task plays its video, or shows its last frame.
+  A finished image opens in the same views against its source, at full size.
 - **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
   (auto, light or dark). Output sets the default scale, encoder and decoder for new tasks.
   Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,
@@ -74,5 +78,8 @@ scripts/batch-test.sh
 - The app is not packaged yet. A packaged app started from Finder gets a minimal `PATH`, so it
   would need `relayvsr` and `ffmpeg` bundled or found another way.
 - A task that stops part way starts over; `relayvsr` does not resume yet.
+- An image reports no progress until it is done, so its bar follows the time estimate. Large
+  images need a lot of memory: on a 64 GB Mac, x4 stops at about 3.8 megapixels and x2 at
+  about 8.9, and `relayvsr` refuses larger ones before it starts.
 - Previews are JPEGs written every two seconds, so the before and after views are lossy copies
   of the frames, up to 3840 pixels wide.

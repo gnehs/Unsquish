@@ -9,11 +9,9 @@ import { x4, models, modelFor } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
-  jobs, now, active, queueRemaining, remaining, add, remove, cancel, retry, clearFinished, setOptions,
+  jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, setOptions, isImage, isVideo,
   type Job, type Scale, type Preview,
 } from "./queue";
-
-const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"];
 
 const selectedId = signal<string | null>(null);
 const notice = signal("");
@@ -56,18 +54,18 @@ const scales: { value: Scale; label: string }[] = [
 ];
 
 async function addPaths(paths: string[]) {
-  const videos = paths.filter((p) => VIDEO_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? ""));
-  if (videos.length < paths.length) notice.set(t("notice.skipped", { count: String(paths.length - videos.length) }));
-  const failed = await add(videos, defaults());
+  const media = paths.filter((p) => isVideo(p) || isImage(p));
+  if (media.length < paths.length) notice.set(t("notice.skipped", { count: String(paths.length - media.length) }));
+  const failed = await add(media, defaults());
   if (failed.length) notice.set(t("notice.unreadable", { files: failed.map(fileName).join(", ") }));
-  if (videos.length > failed.length) selectedId.set(null);
+  if (media.length > failed.length) selectedId.set(null);
 }
 
 /** The system's open dialog, through AppleScript: TSX's picker gives bytes, not paths. */
 async function chooseFiles() {
   const prompt = t("picker.prompt").replace(/"/g, "'");
   const script = [
-    `set picked to choose file with prompt "${prompt}" of type {"public.movie"} with multiple selections allowed`,
+    `set picked to choose file with prompt "${prompt}" of type {"public.movie", "public.image"} with multiple selections allowed`,
     'set out to ""',
     "repeat with f in picked",
     "set out to out & POSIX path of f & linefeed",
@@ -85,22 +83,16 @@ function status(job: Job, at: number) {
     case "queued":
       return modelFor(job.options.scale) ? t("job.queued", { time: duration(remaining(job, at)) }) : t("job.waitingModel");
     case "loading":
-      return t("job.loading");
+      return job.info.image ? t("job.upscalingImage", { time: duration(remaining(job, at)) }) : t("job.loading");
     case "running":
       return t("job.running", { done: String(s.done), total: String(s.total), fps: fps(s.secondsPerFrame), time: duration(remaining(job, at)) });
     case "done":
-      return t("job.done", { frames: String(s.frames), time: duration(s.elapsed) });
+      return job.info.image ? t("job.doneImage", { time: duration(s.elapsed) }) : t("job.done", { frames: String(s.frames), time: duration(s.elapsed) });
     case "failed":
       return t("job.failed", { message: s.message });
     case "cancelled":
       return t("job.cancelled");
   }
-}
-
-function progress(job: Job) {
-  const s = job.state;
-  if (s.kind === "running") return (100 * s.done) / Math.max(1, s.total);
-  return s.kind === "done" ? 100 : 0;
 }
 
 function outputSize(job: Job) {
@@ -115,7 +107,7 @@ function Thumbnail(props: { job: () => Job }) {
         <Image src={fileUrl(props.job().thumbnail!)} class="absolute inset-0 object-cover" />
       ) : (
         <View class="flex-1 items-center justify-center">
-          <Icon name="film" size={16} />
+          <Icon name={props.job().info.image ? "image" : "film"} size={16} />
         </View>
       )}
       {kind() === "done" || kind() === "failed" ? (
@@ -167,7 +159,7 @@ function JobRow(props: { job: () => Job }) {
           </Text>
         </View>
       </View>
-      {kind() === "running" || kind() === "loading" ? <Bar value={progress(job())} height={3} /> : null}
+      {kind() === "running" || kind() === "loading" ? <Bar value={progress(job(), now())} height={3} /> : null}
     </View>
   );
 }
@@ -308,7 +300,9 @@ function Toolbar() {
           <>
             <Text class="text-[13px] font-semibold text-foreground line-clamp-1">{fileName(job()!.state.kind === "done" ? job()!.output : job()!.input)}</Text>
             <Text class="text-[11px] text-muted-foreground line-clamp-1">
-              {`${job()!.info.width}×${job()!.info.height} → ${outputSize(job()!)} · ${t("job.frames", { count: String(job()!.info.frames) })} · ${Math.round(job()!.info.fps * 100) / 100} fps`}
+              {job()!.info.image
+                ? `${job()!.info.width}×${job()!.info.height} → ${outputSize(job()!)} · ${t("job.image")}`
+                : `${job()!.info.width}×${job()!.info.height} → ${outputSize(job()!)} · ${t("job.frames", { count: String(job()!.info.frames) })} · ${Math.round(job()!.info.fps * 100) / 100} fps`}
             </Text>
           </>
         ) : (
@@ -392,7 +386,7 @@ function Live() {
           return (
             <View class="flex-1 flex-row items-center gap-4">
               <View class="w-40">
-                <Bar value={progress(job())} />
+                <Bar value={progress(job(), now())} />
               </View>
               <Stat icon="film" text={`${s.done} / ${s.total}`} />
               <Stat icon="gauge" text={fps(s.secondsPerFrame)} />
@@ -411,7 +405,11 @@ function Live() {
         <View class="flex-1 items-center justify-center gap-3 rounded-xl bg-canvas">
           {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="w-64 h-36 rounded-lg object-cover" /> : null}
           <Text class="text-[13px] text-muted-foreground">
-            {job().state.kind === "queued" ? t("live.queued") : job().state.kind === "loading" || job().state.kind === "running" ? t("live.waiting") : t("live.none")}
+            {job().state.kind === "queued"
+              ? t("live.queued")
+              : job().state.kind === "loading" || job().state.kind === "running"
+                ? job().info.image ? t("live.image") : t("live.waiting")
+                : t("live.none")}
           </Text>
         </View>
       )}
@@ -433,9 +431,9 @@ function Finished() {
             <Text class="text-[11px] font-semibold text-success">{t("finished.badge")}</Text>
           </View>
           {s ? <Stat icon="clock" text={duration(s.elapsed)} /> : null}
-          {s ? <Stat icon="gauge" text={fps(s.elapsed / Math.max(1, s.frames))} /> : null}
+          {s && !job.info.image ? <Stat icon="gauge" text={fps(s.elapsed / Math.max(1, s.frames))} /> : null}
         </View>
-        {job.preview ? (
+        {job.preview && !job.info.image ? (
           <Segmented
             id="finished-view"
             options={[
@@ -449,7 +447,9 @@ function Finished() {
         <Button label={t("finished.reveal")} icon="folder" onPress={() => revealPath(job.output)} />
         <Button label={t("finished.open")} icon="external" onPress={() => openPath(job.output)} />
       </View>
-      {finishedView() === "compare" && job.preview ? (
+      {job.info.image ? (
+        <Compare input={() => job.input} output={() => job.output} aspect={() => job.info.width / job.info.height} />
+      ) : finishedView() === "compare" && job.preview ? (
         <Compare input={() => job.preview!.input} output={() => job.preview!.output} aspect={() => job.info.width / job.info.height} />
       ) : (
         <Video src={fileUrl(job.output)} controls paused class="flex-1 rounded-xl bg-black" />
@@ -484,9 +484,8 @@ function Main() {
 const dockProgress = computed(() => {
   const job = active();
   if (!job) return null;
-  return job.state.kind === "running"
-    ? { value: job.state.done / Math.max(1, job.state.total), state: "normal" as const }
-    : { state: "indeterminate" as const };
+  const value = progress(job, now());
+  return value > 0 ? { value: value / 100, state: "normal" as const } : { state: "indeterminate" as const };
 });
 
 function App() {

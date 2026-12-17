@@ -2,6 +2,7 @@ import { signal, computed } from "nsh";
 import { Application } from "nsh/desktop";
 import process from "process";
 import fs from "fs/promises";
+import { t } from "nsh/i18n";
 import { weightsDir, models, modelFor, x4 } from "./weights";
 
 export type Scale = 2 | 4;
@@ -14,12 +15,29 @@ export interface Options {
   decoder: Decoder;
 }
 
-/** What ffprobe says about an input, read when the task is added. */
+export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"];
+/** As `relayvsr` reads them: an image is upscaled as one keyframe. */
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "bmp", "tif", "tiff"];
+
+function extension(path: string) {
+  return path.split(".").pop()?.toLowerCase() ?? "";
+}
+
+export function isImage(path: string) {
+  return IMAGE_EXTENSIONS.includes(extension(path));
+}
+
+export function isVideo(path: string) {
+  return VIDEO_EXTENSIONS.includes(extension(path));
+}
+
+/** What ffprobe says about an input, read when the task is added. An image has one frame. */
 export interface VideoInfo {
   width: number;
   height: number;
   frames: number;
   fps: number;
+  image: boolean;
 }
 
 export type JobState =
@@ -88,9 +106,26 @@ function megapixels(info: VideoInfo) {
   return (info.width * info.height) / 1e6;
 }
 
+/** Seconds per input megapixel for one image on each model, from 1920x1080 and 2560x1440 runs. */
+const imageRates: Record<number, number> = { 4: 12, 2: 4.1 };
+
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {
-  return job.info.frames * rates()[(modelFor(job.options.scale) ?? x4).scale] * megapixels(job.info);
+  const scale = (modelFor(job.options.scale) ?? x4).scale;
+  return (job.info.image ? imageRates[scale] : job.info.frames * rates()[scale]) * megapixels(job.info);
+}
+
+/** How far along a job is, 0 to 100. An image reports nothing until it is done, so its
+ * progress is the time spent against the estimate. */
+export function progress(job: Job, at: number) {
+  const s = job.state;
+  if (s.kind === "done") return 100;
+  if (s.kind === "running") return (100 * s.done) / Math.max(1, s.total);
+  if (s.kind === "loading" && job.info.image) {
+    const elapsed = (at - s.startedAt) / 1000;
+    return Math.min(95, (100 * elapsed) / (elapsed + remaining(job, at)));
+  }
+  return 0;
 }
 
 /** Seconds left for a job: the process's own estimate while it runs, otherwise the learned rate. */
@@ -100,7 +135,9 @@ export function remaining(job: Job, at: number): number {
     case "queued":
       return startupSeconds + frameSeconds(job);
     case "loading":
-      return Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + frameSeconds(job);
+      return job.info.image
+        ? Math.max(0, startupSeconds + frameSeconds(job) - (at - s.startedAt) / 1000)
+        : Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + frameSeconds(job);
     case "running":
       return Math.max(0, s.eta - (at - s.etaAt) / 1000);
     default:
@@ -126,11 +163,27 @@ function dirname(path: string) {
   return path.slice(0, path.lastIndexOf("/"));
 }
 
+/** Beside the input: an MP4 for a video; for an image a JPEG if it was one, otherwise a PNG,
+ * which keeps transparency and is a format ffmpeg can write for HEIC and the rest. */
 function outputPath(input: string, options: Options) {
-  return `${dirname(input)}/${stem(input)}.x${options.scale}.mp4`;
+  const type = !isImage(input) ? "mp4" : ["jpg", "jpeg"].includes(extension(input)) ? "jpg" : "png";
+  const path = (name: string) => `${dirname(input)}/${name}.x${options.scale}.${type}`;
+  // photo.heic and photo.png would both write photo.x4.png: keep the source's extension in the name.
+  const taken = jobs().some((j) => j.input !== input && j.output === path(stem(input)));
+  return path(taken ? `${stem(input)}.${extension(input)}` : stem(input));
+}
+
+/** An image's size as decoded, which turns it upright by its EXIF orientation; ffprobe reports
+ * the stored size. */
+async function probeImage(path: string): Promise<VideoInfo> {
+  const out = await process.run("ffmpeg", ["-hide_banner", "-nostats", "-i", path, "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-"]);
+  const size = out.stderr.match(/ s:(\d+)x(\d+)/);
+  if (out.code !== 0 || !size) throw new Error(out.stderr.trim() || "not an image");
+  return { width: Number(size[1]), height: Number(size[2]), frames: 1, fps: 0, image: true };
 }
 
 async function probe(path: string): Promise<VideoInfo> {
+  if (isImage(path)) return probeImage(path);
   const out = await process.run("ffprobe", [
     "-v", "error", "-select_streams", "v:0",
     "-show_entries", "stream=width,height,nb_frames,r_frame_rate:format=duration",
@@ -144,10 +197,10 @@ async function probe(path: string): Promise<VideoInfo> {
   const fps = den ? num / den : num;
   const counted = Number(stream.nb_frames);
   const frames = counted > 0 ? counted : Math.round(Number(json.format?.duration ?? 0) * fps);
-  return { width: stream.width, height: stream.height, frames, fps };
+  return { width: stream.width, height: stream.height, frames, fps, image: false };
 }
 
-/** Add videos to the queue; returns the paths that could not be read. */
+/** Add videos and images to the queue; returns the paths that could not be read. */
 export async function add(paths: string[], options: Options): Promise<string[]> {
   const failed: string[] = [];
   for (const input of paths) {
@@ -164,14 +217,14 @@ export async function add(paths: string[], options: Options): Promise<string[]> 
   return failed;
 }
 
-/** A still from 30% into the input, so the row shows what the video is before it runs. */
+/** A still from 30% into a video, or the image itself, so the row shows what it is before it runs. */
 async function thumbnail(job: Job) {
   const dir = `${previewRoot}/${job.id}`;
   const path = `${dir}/thumb.jpg`;
-  const at = (job.info.frames / Math.max(1, job.info.fps)) * 0.3;
+  const seek = job.info.image ? [] : ["-ss", ((job.info.frames / Math.max(1, job.info.fps)) * 0.3).toFixed(2)];
   await fs.mkdir(dir, { recursive: true });
   const result = await process
-    .run("ffmpeg", ["-v", "error", "-y", "-ss", at.toFixed(2), "-i", job.input, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "3", path])
+    .run("ffmpeg", ["-v", "error", "-y", ...seek, "-i", job.input, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "3", path])
     .catch(() => null);
   if (result?.code === 0) update(job.id, () => ({ thumbnail: path }));
 }
@@ -265,7 +318,7 @@ async function start(job: Job) {
         const total = event.total ?? job.info.frames;
         const learned = event.seconds_per_frame / megapixels(job.info);
         // The first window includes Wan's warm-up; learn once the rate has settled.
-        if (event.done >= 32) rates.update((r) => ({ ...r, [modelScale]: learned }));
+        if (event.done >= 32 && !job.info.image) rates.update((r) => ({ ...r, [modelScale]: learned }));
         update(job.id, () => ({
           state: {
             kind: "running", startedAt, done: event.done, total,
@@ -282,7 +335,10 @@ async function start(job: Job) {
         update(job.id, () => ({ state: { kind: "done", elapsed: event.elapsed, frames: event.frames } }));
         break;
       case "error":
-        failure = event.message;
+        failure =
+          event.code === "image_too_large"
+            ? t("job.imageTooLarge", { needed: String(event.needed_gb), installed: String(event.installed_gb), fits: String(event.fits_megapixels) })
+            : event.message;
         break;
     }
   });
