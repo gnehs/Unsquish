@@ -68,3 +68,52 @@ impl Fp32LayerNorm {
         Ok(fast::layer_norm(&x, weight, bias, self.eps)?)
     }
 }
+
+/// `torch.nn.Conv2d` on NHWC input; the PyTorch `[out, in, kh, kw]` weight is stored as MLX's
+/// `[out, kh, kw, in]`. A Conv3d whose temporal kernel is 1 loads through [`Conv2d::load_3d`].
+pub struct Conv2d {
+    weight: Array,
+    bias: Array,
+    stride: i32,
+    padding: i32,
+}
+
+impl Conv2d {
+    pub fn load(
+        ckpt: &mut Checkpoint,
+        prefix: &str,
+        shape: [i32; 4],
+        stride: i32,
+        padding: i32,
+    ) -> Result<Self> {
+        let weight = ckpt.take_shaped(&format!("{prefix}.weight"), &shape)?;
+        Self::from_torch(ckpt, prefix, weight, stride, padding)
+    }
+
+    pub fn load_3d(ckpt: &mut Checkpoint, prefix: &str, shape: [i32; 4], stride: i32) -> Result<Self> {
+        let [out, input, kh, kw] = shape;
+        let weight = ckpt.take_shaped(&format!("{prefix}.weight"), &[out, input, 1, kh, kw])?;
+        Self::from_torch(ckpt, prefix, weight.reshape(&shape)?, stride, 0)
+    }
+
+    fn from_torch(ckpt: &mut Checkpoint, prefix: &str, weight: Array, stride: i32, padding: i32) -> Result<Self> {
+        let out = weight.shape()[0];
+        Ok(Self {
+            weight: weight.transpose_axes(&[0, 2, 3, 1])?,
+            bias: ckpt.take_shaped(&format!("{prefix}.bias"), &[out])?,
+            stride,
+            padding,
+        })
+    }
+
+    pub fn forward(&self, x: &Array) -> Result<Array> {
+        let s = (self.stride, self.stride);
+        let p = (self.padding, self.padding);
+        Ok(ops::conv2d(x, &self.weight, s, p, None, None)?.add(&self.bias)?)
+    }
+}
+
+/// `nn.GELU(approximate="tanh")`, evaluated in float32 like PyTorch's half-precision kernels.
+pub fn gelu_tanh(x: &Array) -> Result<Array> {
+    Ok(mlx_rs::nn::gelu_approximate(x.as_dtype(Dtype::Float32)?)?.as_dtype(x.dtype())?)
+}
