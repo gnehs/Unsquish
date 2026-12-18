@@ -1,6 +1,6 @@
 import { mount, signal, computed, untracked, effect, token, windowSize, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
-import { AlertDialog } from "nsh/base";
+import { Dialog } from "nsh/base";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
 import { createCompare, fileUrl } from "./Compare";
@@ -50,20 +50,50 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-/** Asks which scale `media` are added at: a task keeps it, so it is chosen here and not changed later. The last choice is the default button. */
-async function chooseScale(media: string[]): Promise<Scale | null> {
-  const last = defaults().scale;
-  const result = await AlertDialog.show({
-    title: t("add.scaleTitle"),
-    description: media.length === 1 ? t("add.scaleBody", { name: fileName(media[0]) }) : t("add.scaleBodyMany", { count: String(media.length) }),
-    actions: [
-      { id: "cancel", label: t("add.cancel"), role: "cancel" },
-      ...([2, 4] as const).map((scale) => ({ id: String(scale), label: `×${scale}`, role: scale === last ? ("default" as const) : undefined })),
-    ],
-    closeOnEscape: true,
-  });
-  const scale = Number(result.action);
-  return scale === 2 || scale === 4 ? scale : null;
+/** The files waiting on the scale they are added at, and the answer to give back. */
+const scaleAsk = signal<{ media: string[]; answer: (scale: Scale | null) => void } | null>(null);
+
+function chooseScale(media: string[]): Promise<Scale | null> {
+  return new Promise((resolve) => scaleAsk.set({ media, answer: resolve }));
+}
+
+function answerScale(scale: Scale | null) {
+  const ask = untracked(scaleAsk);
+  scaleAsk.set(null);
+  ask?.answer(scale);
+}
+
+/** Over the main window, so it shows where the files were added; the last choice is the primary button. */
+function ScaleDialog() {
+  const media = () => scaleAsk()?.media ?? [];
+  return (
+    <Dialog
+      testID="scale-dialog"
+      open={scaleAsk() !== null}
+      animation="fade"
+      role="alertdialog"
+      accessibilityLabel={t("add.scaleTitle")}
+      onOpenChange={(e) => !e.open && answerScale(null)}
+      backdropClass="bg-[#00000026]"
+      class="flex-1 items-center justify-center"
+    >
+      <View class="w-[340px] gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-lg">
+        <View class="gap-1">
+          <Text class="text-[15px] font-bold text-popover-foreground">{t("add.scaleTitle")}</Text>
+          <Text class="text-[13px] text-muted-foreground line-clamp-2">
+            {media().length === 1 ? fileName(media()[0]) : t("add.scaleBodyMany", { count: String(media().length) })}
+          </Text>
+        </View>
+        <View class="flex-row items-center gap-2">
+          <Button label={t("add.cancel")} size="lg" testID="scale-cancel" onPress={() => answerScale(null)} />
+          <View class="flex-1" />
+          {([2, 4] as const).map((scale) => (
+            <Button label={`×${scale}`} size="lg" variant={defaults().scale === scale ? "primary" : "secondary"} testID={`add-x${scale}`} onPress={() => answerScale(scale)} />
+          ))}
+        </View>
+      </View>
+    </Dialog>
+  );
 }
 
 async function addPaths(paths: string[]) {
@@ -490,6 +520,7 @@ function Main() {
     >
       <Sidebar />
       <Content />
+      <ScaleDialog />
     </View>
   );
 }
