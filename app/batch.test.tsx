@@ -18,7 +18,7 @@ test("a batch of two videos at x4 and x2 runs in order with previews and estimat
     () => {
       const texts = app.texts();
       seen.estimate ||= texts.some((t) => /影格 · [\d.]+ fps · 剩 \d+:\d\d/.test(t));
-      seen.preview ||= app.shows("hold-frame") && texts.includes("RelayVSR");
+      seen.preview ||= app.shows("mode-swipe") && texts.includes("RelayVSR");
       seen.queueEstimate ||= texts.some((t) => /^剩 \d+:\d\d · 約 \d+:\d\d 完成$/.test(t));
       return texts.filter((t) => t.startsWith("完成 ·")).length === 2;
     },

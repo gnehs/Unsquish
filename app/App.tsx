@@ -11,7 +11,7 @@ import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences
 import appIcon from "./icon/AppIcon.png";
 import {
   jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, setOptions, isImage, isVideo,
-  type Job, type Scale, type Preview,
+  type Job, type Scale,
 } from "./queue";
 
 const selectedId = signal<string | null>(null);
@@ -375,29 +375,14 @@ function Content() {
   );
 }
 
-/** The latest before/after preview the CLI wrote, or one the user held to look at. */
+/** The latest before/after preview the CLI wrote. */
 function Live() {
   const job = () => selected()!;
-  const held = signal<Preview | null>(null);
-  const shown = () => held() ?? job().preview;
-  const hasPreview = computed(() => shown() !== null);
-  const compare = createCompare({ input: () => shown()!.input, output: () => shown()!.output, aspect: () => job().info.width / job().info.height });
+  const hasPreview = computed(() => job().preview !== null);
+  const compare = createCompare({ input: () => job().preview!.input, output: () => job().preview!.output, aspect: () => job().info.width / job().info.height });
   return (
     <>
-      <Toolbar>
-        {hasPreview() ? <compare.Tools /> : null}
-        {() =>
-          job().preview ? (
-            <ToolbarButton
-              icon={held() ? "play" : "pause"}
-              label={held() ? t("live.frame", { frame: String(held()!.frame) }) : undefined}
-              tooltip={held() ? t("live.resume") : t("live.hold")}
-              testID="hold-frame"
-              onPress={() => held.set(held() ? null : job().preview)}
-            />
-          ) : null
-        }
-      </Toolbar>
+      <Toolbar>{hasPreview() ? <compare.Tools /> : null}</Toolbar>
       {job().warning && (job().state.kind === "loading" || job().state.kind === "running") ? (
         <View class="flex-row items-center gap-2 bg-warning-soft px-5 py-2 border-b border-border">
           <Icon name="alert" size={14} color="warning" />

@@ -18,10 +18,9 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   trackpad (pinch, double-click, or the − and + in the toolbar; the percentage between them
   returns to the whole frame) in three views chosen in the toolbar: 分割畫面 (side by side, zoomed
   together), 左右拉 (drag the divider across one image) and 洋蔥皮 (fade between them, with the
-  slider floating over the frame). The toolbar's pause button holds a frame to look at. A
-  finished task plays its video, or shows its last frame, with buttons in the toolbar to show
-  the result in Finder and to open it.
-  A finished image opens in the same views against its source, at full size.
+  slider floating over the frame). A finished task plays its video, or shows its last frame,
+  with buttons in the toolbar to show the result in Finder and to open it. A finished image
+  opens in the same views against its source, at full size.
 - **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
   (auto, light or dark). Output sets the default scale, encoder and decoder for new tasks.
   Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,

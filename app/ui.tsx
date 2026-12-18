@@ -133,13 +133,12 @@ export function Glass(props: { children: JSX.Element; class?: string; interactiv
   );
 }
 
-/** A button of the toolbar: a glyph, or a glyph and a label, on its own glass. */
-export function ToolbarButton(props: { icon: IconName; label?: string; tooltip: string; testID?: string; onPress: () => void }) {
+/** A button of the toolbar: a glyph on its own glass. */
+export function ToolbarButton(props: { icon: IconName; tooltip: string; testID?: string; onPress: () => void }) {
   return (
-    <View role="button" testID={props.testID} accessibilityLabel={props.label ?? props.tooltip} tooltip={<Tip text={props.tooltip} />} onPress={props.onPress}>
-      <Glass interactive class={`justify-center gap-1.5 ${props.label ? "px-3.5" : "w-9"}`}>
+    <View role="button" testID={props.testID} accessibilityLabel={props.tooltip} tooltip={<Tip text={props.tooltip} />} onPress={props.onPress}>
+      <Glass interactive class="w-9 justify-center">
         <Icon name={props.icon} size={16} color="foreground" />
-        {props.label ? <Text class="text-[13px] font-medium text-foreground">{props.label}</Text> : null}
       </Glass>
     </View>
   );

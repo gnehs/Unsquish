@@ -102,15 +102,6 @@ job.cancelled:
 job.frames:
   en: "%{count} frames"
   zh-Hant: "%{count} 影格"
-live.frame:
-  en: "Frame %{frame}"
-  zh-Hant: "第 %{frame} 影格"
-live.hold:
-  en: "Hold Frame"
-  zh-Hant: "暫停更新"
-live.resume:
-  en: "Resume"
-  zh-Hant: "繼續更新"
 live.eta:
   en: "done around %{clock}"
   zh-Hant: "約 %{clock} 完成"
