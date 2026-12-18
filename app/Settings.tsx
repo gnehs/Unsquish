@@ -24,19 +24,19 @@ function gigabytes(bytes: number) {
 /** A miniature window in the colors of one appearance; "system" shows both halves. */
 function AppearanceSample(props: { value: Appearance }) {
   const pane = (dark: boolean) => (
-    <View class="flex-1 flex-row" style={{ backgroundColor: dark ? "#1d1b22" : "#ffffff" }}>
-      <View class="w-[34%] p-1.5 gap-1" style={{ backgroundColor: dark ? "#26232d" : "#efedf3" }}>
-        <View class="h-1.5 w-full rounded-full" style={{ backgroundColor: "#7c4dff" }} />
-        <View class="h-1.5 w-3/4 rounded-full" style={{ backgroundColor: dark ? "#3a3644" : "#dcd9e3" }} />
-        <View class="h-1.5 w-2/3 rounded-full" style={{ backgroundColor: dark ? "#3a3644" : "#dcd9e3" }} />
+    <View class="flex-1 flex-row" style={{ backgroundColor: dark ? "#1e1e1e" : "#ffffff" }}>
+      <View class="w-[34%] p-1.5 gap-1" style={{ backgroundColor: dark ? "#2c2c2c" : "#ececec" }}>
+        <View class="h-1.5 w-full rounded-full" style={{ backgroundColor: dark ? "#4a4a4a" : "#d2d2d2" }} />
+        <View class="h-1.5 w-3/4 rounded-full" style={{ backgroundColor: dark ? "#3a3a3a" : "#dedede" }} />
+        <View class="h-1.5 w-2/3 rounded-full" style={{ backgroundColor: dark ? "#3a3a3a" : "#dedede" }} />
       </View>
-      <View class="flex-1 p-1.5">
-        <View class="flex-1 rounded" style={{ backgroundColor: dark ? "#0c0c0e" : "#eeeef0" }} />
+      <View class="flex-1 pt-3">
+        <View class="flex-1" style={{ backgroundColor: dark ? "#141414" : "#f2f2f2" }} />
       </View>
     </View>
   );
   return (
-    <View class="w-[112px] h-[72px] flex-row rounded-lg overflow-hidden">
+    <View class="w-[104px] h-[66px] flex-row rounded-[7px] overflow-hidden">
       {props.value === "system" ? (
         <>
           {pane(false)}
@@ -63,17 +63,17 @@ function General() {
   return (
     <>
       <Group title={t("settings.appearance")} footer={t("settings.appearanceFooter")}>
-        <View class="flex-row justify-center gap-5 px-4 py-4">
+        <View class="flex-row justify-center gap-4 px-4 pt-4 pb-3">
           {options.map((option) => {
             const on = () => appearance() === option.value;
             return (
               <View role="button" testID={`appearance-${option.value}`} onPress={() => setAppearance(option.value)} class="items-center gap-2">
-                <View class={`rounded-[11px] p-[3px] border-2 transition-colors duration-150 ${on() ? "border-primary" : "border-transparent"}`}>
-                  <View class="rounded-lg border border-border overflow-hidden">
+                <View class={`rounded-[11px] p-[2px] border-2 ${on() ? "border-primary" : "border-transparent"}`}>
+                  <View class="rounded-[7px] border border-border overflow-hidden">
                     <AppearanceSample value={option.value} />
                   </View>
                 </View>
-                <Text class={`text-xs ${on() ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{option.label()}</Text>
+                <Text class={`text-[11px] ${on() ? "font-semibold text-foreground" : "text-foreground"}`}>{option.label()}</Text>
               </View>
             );
           })}
@@ -81,7 +81,7 @@ function General() {
       </Group>
       <Group footer={t("settings.languageFooter")}>
         <Row label={t("settings.language")} last>
-          <Segmented id="language" size="md" options={languages()} value={language} onChange={setLanguage} />
+          <Segmented id="language" options={languages()} value={language} onChange={setLanguage} />
         </Row>
       </Group>
     </>
@@ -106,7 +106,7 @@ function Output() {
     <>
       <Group title={t("settings.newTasks")} footer={t("settings.outputFooter")}>
         <Row label={t("settings.scale")} detail={t("settings.scaleDetail")}>
-          <Segmented id="settings-scale" size="md" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} />
+          <Segmented id="settings-scale" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} />
         </Row>
         <Row label={t("settings.encoder")} detail={t("settings.encoderDetail")}>
           <Dropdown id="encoder" items={encoders} value={() => defaults().encoder} onChange={(encoder) => setDefaults({ encoder })} />
@@ -121,10 +121,10 @@ function Output() {
 
 function StatusPill(props: { model: Model }) {
   const tones = {
-    success: ["bg-success", "text-success"],
-    primary: ["bg-primary", "text-primary"],
-    destructive: ["bg-destructive", "text-destructive"],
-    "muted-foreground": ["bg-muted-foreground", "text-muted-foreground"],
+    success: ["bg-success"],
+    primary: ["bg-primary"],
+    destructive: ["bg-destructive"],
+    "muted-foreground": ["bg-muted-foreground"],
   };
   const look = (): { tone: keyof typeof tones; text: string } => {
     const state = props.model.state();
@@ -144,9 +144,9 @@ function StatusPill(props: { model: Model }) {
     }
   };
   return (
-    <View class="flex-row items-center gap-1.5 rounded-full bg-chip px-2.5 py-1">
-      <View class={`size-1.5 rounded-full ${tones[look().tone][0]}`} />
-      <Text class={`text-[11px] font-semibold ${tones[look().tone][1]}`}>{look().text}</Text>
+    <View class="flex-row items-center gap-1.5">
+      <View class={`size-2 rounded-full ${tones[look().tone][0]}`} />
+      <Text class="text-[13px] text-muted-foreground">{look().text}</Text>
     </View>
   );
 }
@@ -174,13 +174,14 @@ function ModelSection(props: { model: Model }) {
   };
   return (
     <Group>
-      <View class="p-3.5 gap-3.5 border-b border-border">
+      <View class="px-3">
+      <View class="py-3 gap-3 border-b border-border">
         <View class="flex-row items-center gap-3">
-          <View class={`size-10 items-center justify-center rounded-[10px] ${model.scale === 4 ? "bg-primary" : "bg-accent"}`}>
-            <Text class={`text-[15px] font-bold ${model.scale === 4 ? "text-primary-foreground" : "text-primary"}`}>{`×${model.scale}`}</Text>
+          <View class="size-9 items-center justify-center rounded-[9px] bg-primary">
+            <Text class="text-[13px] font-bold text-primary-foreground">{`×${model.scale}`}</Text>
           </View>
-          <View class="flex-1 gap-0.5">
-            <Text class="text-[15px] font-semibold text-foreground">{`RelayVSR ×${model.scale}`}</Text>
+          <View class="flex-1 gap-px">
+            <Text class="text-[13px] font-semibold text-foreground">{`RelayVSR ×${model.scale}`}</Text>
             <Text class="text-[11px] text-muted-foreground">{t(`models.description${model.scale}`)}</Text>
           </View>
           <StatusPill model={model} />
@@ -209,13 +210,14 @@ function ModelSection(props: { model: Model }) {
                   testID={`download-${id}`}
                   label={done() > 0 ? t("model.resume") : t("model.download", { size: gigabytes(totalBytes) })}
                   icon="download"
-                  variant={model.scale === 4 ? "primary" : "secondary"}
+                  variant="primary"
                   onPress={model.download}
                 />
               )}
             </View>
           </View>
         )}
+      </View>
       </View>
       <Row label={t("models.source")} detail={model.repositoryUrl.replace("https://", "")} />
       {model.files.map((file) => (
@@ -257,9 +259,9 @@ function Models() {
 
 export function Settings() {
   return (
-    <View class="flex-1 bg-grouped">
-      <View class="h-[76px] items-center justify-end pb-2 border-b border-border bg-background" desktop={{ windowDrag: true }}>
-        <View class="flex-row gap-1">
+    <View class="flex-1 bg-background">
+      <View class="h-[76px] items-center justify-end pb-2 border-b border-border" desktop={{ windowDrag: true }}>
+        <View class="flex-row gap-0.5">
           {tabs.map((item) => {
             const on = () => tab() === item.value;
             return (
@@ -267,17 +269,17 @@ export function Settings() {
                 role="button"
                 testID={`tab-${item.value}`}
                 onPress={() => tab.set(item.value)}
-                class={`w-[76px] items-center gap-1 rounded-lg py-1.5 transition-colors duration-150 ${on() ? "bg-accent" : "hover:bg-muted"}`}
+                class={`min-w-[68px] items-center gap-[3px] rounded-lg px-3 pt-1.5 pb-1 ${on() ? "bg-fill" : "active:bg-muted"}`}
               >
-                <Icon name={item.icon} size={20} color={on() ? "primary" : "muted-foreground"} />
-                <Text class={`text-[11px] ${on() ? "font-semibold text-accent-foreground" : "text-muted-foreground"}`}>{t(`settings.${item.value}`)}</Text>
+                <Icon name={item.icon} size={22} color={on() ? "primary" : "muted-foreground"} />
+                <Text class={`text-[11px] ${on() ? "text-primary" : "text-muted-foreground"}`}>{t(`settings.${item.value}`)}</Text>
               </View>
             );
           })}
         </View>
       </View>
       <Scroll class="flex-1">
-        <View class="px-7 py-6 gap-6">
+        <View class="px-5 py-5 gap-5">
           {() => (tab() === "general" ? <General /> : tab() === "output" ? <Output /> : <Models />)}
         </View>
       </Scroll>

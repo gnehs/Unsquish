@@ -280,7 +280,7 @@ picker.prompt:
   en: "Choose videos or images to upscale"
   zh-Hant: "選擇要放大的影片或圖片"
 queue.title:
-  en: "QUEUE"
+  en: "Queue"
   zh-Hant: "佇列"
 queue.empty:
   en: "No tasks yet"
@@ -366,9 +366,9 @@ settings.outputFooter:
 toolbar.add:
   en: "Add"
   zh-Hant: "加入"
-toolbar.scale:
-  en: "New tasks"
-  zh-Hant: "新任務"
+toolbar.scaleTip:
+  en: "Scale for new tasks"
+  zh-Hant: "新任務的放大倍率"
 job.image:
   en: "Image"
   zh-Hant: "圖片"

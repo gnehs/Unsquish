@@ -1,11 +1,11 @@
-import { mount, signal, computed, untracked, effect, token, View, Text, Image, Scroll, Video } from "nsh";
+import { mount, signal, computed, untracked, effect, token, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
-import { Compare, fileUrl } from "./Compare";
+import { createCompare, fileUrl } from "./Compare";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
-import { Icon, Button, Segmented, Bar } from "./ui";
+import { Icon, Button, ToolbarButton, Segmented, Bar, compact } from "./ui";
 import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
@@ -111,7 +111,7 @@ function outputSize(job: Job) {
 function Thumbnail(props: { job: () => Job }) {
   const kind = () => props.job().state.kind;
   return (
-    <View class="w-16 h-10 rounded-md bg-canvas overflow-hidden border border-border">
+    <View class="w-16 h-10 rounded-[5px] bg-fill overflow-hidden border border-border">
       {props.job().thumbnail ? (
         <Image src={fileUrl(props.job().thumbnail!)} class="absolute inset-0 object-cover" />
       ) : (
@@ -146,21 +146,19 @@ function JobRow(props: { job: () => Job }) {
       role="button"
       onPress={() => selectedId.set(job().id)}
       onContextMenu={(e) => Menu.popup(menu(), e.pagePosition)}
-      class={`rounded-[10px] p-2 gap-2 transition-colors duration-150 ${isSelected() ? "bg-card shadow-sm" : "hover:bg-sidebar-hover"}`}
+      class={`rounded-[10px] p-2 gap-2 ${isSelected() ? "bg-sidebar-active" : ""}`}
     >
       <View class="flex-row items-center gap-2.5">
         <Thumbnail job={job} />
         <View class="flex-1 gap-0.5">
-          <View class={`flex-row items-center gap-1.5 ${kind() === "queued" ? "min-h-7" : ""}`}>
+          <View class={`flex-row items-center gap-1.5 ${kind() === "queued" ? "min-h-6" : ""}`}>
             <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
               {fileName(job().input)}
             </Text>
             {kind() === "queued" && isSelected() ? (
               <Segmented id={`scale-${job().id}`} options={scales} value={() => job().options.scale} onChange={(scale) => setOptions(job().id, { scale })} />
             ) : (
-              <View class="rounded bg-chip px-1.5 py-px">
-                <Text class="text-[10px] font-semibold text-muted-foreground">{`×${job().options.scale}`}</Text>
-              </View>
+              <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{`×${job().options.scale}`}</Text>
             )}
           </View>
           <Text class={`text-[11px] tabular-nums line-clamp-1 ${kind() === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
@@ -221,9 +219,9 @@ function ModelCard(props: { model: Model }) {
     }
   };
   return (
-    <View class="mx-2 mb-2 rounded-xl border border-sidebar-border bg-card p-3 gap-2.5 shadow-sm">
+    <View class="mx-2.5 mb-2 rounded-[10px] bg-sidebar-hover p-3 gap-2.5">
       <View class="flex-row items-center gap-2.5">
-        <View class={`size-7 items-center justify-center rounded-lg ${state().kind === "failed" ? "bg-destructive" : "bg-primary"}`}>
+        <View class={`size-7 items-center justify-center rounded-[7px] ${state().kind === "failed" ? "bg-destructive" : "bg-primary"}`}>
           <Icon name={state().kind === "failed" ? "alert" : "model"} size={15} color="primary-foreground" />
         </View>
         <Text class="flex-1 text-[13px] font-semibold text-foreground">{title()}</Text>
@@ -249,23 +247,19 @@ const neededScales = computed(() => new Set<number>([defaults().scale, ...jobs()
 function Sidebar() {
   const finished = () => jobs().filter((j) => j.state.kind === "done" || j.state.kind === "failed" || j.state.kind === "cancelled").length;
   return (
-    <View class="w-[300px] border-r border-sidebar-border">
-      <View class="h-[52px] flex-row items-center justify-end pr-3" desktop={{ windowDrag: true }} style={{ paddingLeft: titleBar().left }}>
-        <Button icon="settings" variant="ghost" tooltip={t("settings.title")} testID="open-settings" onPress={() => settingsOpen.set(true)} />
+    <View class="w-[300px]">
+      <View class="h-[52px] flex-row items-center justify-end pr-2" desktop={{ windowDrag: true }} style={{ paddingLeft: titleBar().left }}>
+        <ToolbarButton icon="settings" tooltip={t("settings.title")} testID="open-settings" onPress={() => settingsOpen.set(true)} />
       </View>
-      <View class="flex-row items-center gap-2 px-4 pb-2">
-        <Text class="flex-1 text-[11px] font-semibold tracking-wide text-muted-foreground">{t("queue.title")}</Text>
-        {jobs().length ? (
-          <View class="rounded-full bg-chip px-2 py-px">
-            <Text class="text-[10px] font-semibold text-muted-foreground">{String(jobs().length)}</Text>
-          </View>
-        ) : null}
+      <View class="flex-row items-center gap-2 px-[18px] pt-1 pb-1.5">
+        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">{t("queue.title")}</Text>
+        {jobs().length ? <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{String(jobs().length)}</Text> : null}
       </View>
       <Scroll class="flex-1">
-        <View class="px-2 pb-2 gap-0.5">
+        <View class="px-2.5 pb-2 gap-px">
           {() =>
             jobs().length === 0 ? (
-              <View class="items-center py-10 gap-1.5 px-6">
+              <View class="items-center py-10 gap-1 px-6">
                 <Text class="text-[13px] font-medium text-muted-foreground">{t("queue.empty")}</Text>
                 <Text class="text-[11px] text-center text-muted-foreground">{t("queue.emptyBody")}</Text>
               </View>
@@ -279,19 +273,19 @@ function Sidebar() {
         .filter((model) => model.state().kind !== "ready" && neededScales().has(model.scale))
         .map((model) => <ModelCard model={model} />)}
       {() => (notice() ? (
-        <View role="button" onPress={() => notice.set("")} class="mx-2 mb-2 flex-row items-start gap-2 rounded-lg bg-destructive-soft px-3 py-2">
+        <View role="button" onPress={() => notice.set("")} class="mx-2.5 mb-2 flex-row items-start gap-2 rounded-[10px] bg-destructive-soft px-3 py-2">
           <Icon name="alert" size={14} color="destructive" />
           <Text class="flex-1 text-[11px] text-destructive">{notice()}</Text>
         </View>
       ) : null)}
-      <View class="px-4 py-3 border-t border-sidebar-border flex-row items-center gap-2 min-h-[56px]">
+      <View class="pl-[18px] pr-2.5 pb-3 pt-2 flex-row items-center gap-2 min-h-[52px]">
         {() => {
           const left = queueRemaining();
           return left > 0 ? (
-            <View class="flex-1 gap-0.5">
+            <View class="flex-1 gap-px">
               <Text class="text-[11px] text-muted-foreground">{t("queue.finishLabel")}</Text>
               <View class="flex-row items-baseline gap-1.5">
-                <Text class="text-[15px] font-semibold tabular-nums text-foreground">{t("queue.finishAt", { clock: clock(now() + left * 1000) })}</Text>
+                <Text class="text-[13px] font-semibold tabular-nums text-foreground">{t("queue.finishAt", { clock: clock(now() + left * 1000) })}</Text>
                 <Text class="text-[11px] tabular-nums text-muted-foreground">{t("queue.left", { time: duration(left) })}</Text>
               </View>
             </View>
@@ -305,14 +299,15 @@ function Sidebar() {
   );
 }
 
-function Toolbar() {
+/** The window's toolbar: what is shown, the tools of the view under it, then what new tasks take. */
+function Toolbar(props: { children?: JSX.Element }) {
   const job = selected;
   return (
-    <View class="h-[52px] flex-row items-center gap-3 px-5" desktop={{ windowDrag: true }}>
-      <View class="flex-1 gap-px">
+    <View class="h-[52px] flex-row items-center gap-2 pl-5 pr-2" desktop={{ windowDrag: true }}>
+      <View class="flex-1 gap-px pr-2">
         {job() ? (
           <>
-            <Text class="text-[13px] font-semibold text-foreground line-clamp-1">{fileName(job()!.state.kind === "done" ? job()!.output : job()!.input)}</Text>
+            <Text class="text-[13px] font-bold text-foreground line-clamp-1">{fileName(job()!.state.kind === "done" ? job()!.output : job()!.input)}</Text>
             <Text class="text-[11px] text-muted-foreground line-clamp-1">
               {job()!.info.image
                 ? `${job()!.info.width}×${job()!.info.height} → ${outputSize(job()!)} · ${t("job.image")}`
@@ -320,23 +315,35 @@ function Toolbar() {
             </Text>
           </>
         ) : (
-          <Text class="text-[13px] font-semibold text-foreground">Unsquish</Text>
+          <Text class="text-[13px] font-bold text-foreground">Unsquish</Text>
         )}
       </View>
-      <View class="flex-row items-center gap-2">
-        <Text class="text-[11px] font-medium text-muted-foreground">{t("toolbar.scale")}</Text>
-        <Segmented id="scale" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} />
-      </View>
-      <Button label={t("toolbar.add")} icon="plus" variant="primary" size="md" testID="add-videos" onPress={chooseFiles} />
+      {props.children}
+      <Segmented id="scale" size="toolbar" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} tooltip={t("toolbar.scaleTip")} />
+      <ToolbarButton icon="plus" tooltip={t("toolbar.add")} testID="add-videos" onPress={chooseFiles} />
     </View>
+  );
+}
+
+/** The strip under the toolbar: the shown task's state on the left, what to do with it on the right. */
+function StatusBar(props: { children: JSX.Element }) {
+  return <View class="h-10 flex-row items-center gap-2 pl-5 pr-3 border-b border-border">{props.children}</View>;
+}
+
+function Empty() {
+  return (
+    <>
+      <Toolbar />
+      <DropZone />
+    </>
   );
 }
 
 function DropZone() {
   const encoder = () => t(`encoder.${defaults().encoder}`);
   return (
-    <View class="flex-1 px-5 pb-5">
-      <View class={`flex-1 items-center justify-center gap-5 rounded-2xl border-2 transition-colors duration-200 ${dragging() ? "border-primary bg-accent" : "border-transparent"}`}>
+    <View class="flex-1 px-3 pb-3">
+      <View class={`flex-1 items-center justify-center gap-5 rounded-[14px] border-2 transition-colors duration-200 ${dragging() ? "border-primary bg-fill" : "border-transparent"}`}>
         <View class="items-center justify-center" style={{ width: 300, height: 180 }}>
           <View class="absolute inset-0" style={{ backgroundImage: `radial-gradient(closest-side, ${token("glow")}, transparent)` }} />
           <Image
@@ -348,14 +355,10 @@ function DropZone() {
           <Text class="text-[22px] font-bold text-foreground">{dragging() ? t("empty.drop") : t("empty.title")}</Text>
           <Text class="text-[13px] leading-5 text-center text-muted-foreground">{t("empty.body")}</Text>
         </View>
-        <Button label={t("empty.choose")} icon="upload" variant="primary" size="md" onPress={chooseFiles} />
+        <Button label={t("empty.choose")} variant="primary" size="lg" onPress={chooseFiles} />
         <View class="flex-row items-center gap-2">
-          {[`×${defaults().scale}`, encoder()].map((label) => (
-            <View class="rounded-full bg-chip px-2.5 py-1">
-              <Text class="text-[11px] font-medium text-muted-foreground">{label}</Text>
-            </View>
-          ))}
-          <Text class="text-[11px] font-medium text-primary" onPress={() => settingsOpen.set(true)}>{t("empty.change")}</Text>
+          <Text class="text-[11px] text-muted-foreground">{`×${defaults().scale} · ${encoder()}`}</Text>
+          <Text class="text-[11px] text-primary" onPress={() => settingsOpen.set(true)}>{t("empty.change")}</Text>
         </View>
       </View>
     </View>
@@ -370,11 +373,10 @@ const shownView = computed(() => {
 function Content() {
   return (
     <View class="flex-1 bg-background">
-      <Toolbar />
       {() => {
         // Rebuild only when another job or its finished view is shown: a rebuild resets the zoom.
         const [id, view] = shownView().split(":");
-        if (!id) return <DropZone />;
+        if (!id) return <Empty />;
         return view === "done" ? <Finished /> : <Live />;
       }}
     </View>
@@ -385,7 +387,7 @@ function Stat(props: { icon: "gauge" | "clock" | "film"; text: string }) {
   return (
     <View class="flex-row items-center gap-1.5">
       <Icon name={props.icon} size={13} />
-      <Text class="text-xs tabular-nums text-muted-foreground">{props.text}</Text>
+      <Text class="text-[11px] tabular-nums text-muted-foreground">{props.text}</Text>
     </View>
   );
 }
@@ -396,41 +398,45 @@ function Live() {
   const held = signal<Preview | null>(null);
   const shown = () => held() ?? job().preview;
   const hasPreview = computed(() => shown() !== null);
+  const compare = createCompare({ input: () => shown()!.input, output: () => shown()!.output, aspect: () => job().info.width / job().info.height });
   return (
-    <View class="flex-1 px-5 pb-4 gap-3">
-      <View class="flex-row items-center gap-4 min-h-[28px]">
+    <>
+      <Toolbar>{hasPreview() ? <compare.Tools /> : null}</Toolbar>
+      <StatusBar>
         {() => {
           const s = job().state;
-          if (s.kind !== "running") return <Text class="flex-1 text-xs text-muted-foreground">{status(job(), now())}</Text>;
+          if (s.kind !== "running") return <Text class="flex-1 text-[11px] text-muted-foreground">{status(job(), now())}</Text>;
           const left = remaining(job(), now());
           return (
             <View class="flex-1 flex-row items-center gap-4">
-              <Text class="w-10 text-[13px] font-semibold tabular-nums text-foreground">{`${Math.floor(progress(job(), now()))}%`}</Text>
-              <View class="w-40 -ml-2">
-                <Bar value={progress(job(), now())} />
+              <View class="flex-row items-center gap-2.5">
+                <Text class="text-[13px] font-semibold tabular-nums text-foreground">{`${Math.floor(progress(job(), now()))}%`}</Text>
+                <View class="w-36">
+                  <Bar value={progress(job(), now())} />
+                </View>
               </View>
               <Stat icon="film" text={`${s.done} / ${s.total}`} />
               <Stat icon="gauge" text={fps(s.secondsPerFrame)} />
-              <Stat icon="clock" text={`${t("queue.left", { time: duration(left) })} · ${t("live.eta", { clock: clock(now() + left * 1000) })}`} />
+              <Stat icon="clock" text={compact() ? t("queue.left", { time: duration(left) }) : `${t("queue.left", { time: duration(left) })} · ${t("live.eta", { clock: clock(now() + left * 1000) })}`} />
             </View>
           );
         }}
-        {shown() ? <Text class="text-xs tabular-nums text-muted-foreground">{t("live.frame", { frame: String(shown()!.frame) })}</Text> : null}
+        {shown() ? <Text class="text-[11px] tabular-nums text-muted-foreground">{t("live.frame", { frame: String(shown()!.frame) })}</Text> : null}
         {job().preview ? (
           <Button label={held() ? t("live.resume") : t("live.hold")} icon={held() ? "play" : "pause"} onPress={() => held.set(held() ? null : job().preview)} />
         ) : null}
-      </View>
+      </StatusBar>
       {job().warning && (job().state.kind === "loading" || job().state.kind === "running") ? (
-        <View class="flex-row items-center gap-2 rounded-lg bg-warning-soft px-3 py-2">
+        <View class="flex-row items-center gap-2 bg-warning-soft px-5 py-2 border-b border-border">
           <Icon name="alert" size={14} color="warning" />
           <Text class="flex-1 text-[11px] text-warning">{job().warning!}</Text>
         </View>
       ) : null}
       {hasPreview() ? (
-        <Compare input={() => shown()!.input} output={() => shown()!.output} aspect={() => job().info.width / job().info.height} />
+        <compare.Stage />
       ) : (
-        <View class="flex-1 items-center justify-center gap-3 rounded-xl bg-canvas">
-          {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="w-64 h-36 rounded-xl object-cover" style={{ boxShadow: "0 0 0 0.5px #00000026, 0 12px 32px #00000026" }} /> : null}
+        <View class="flex-1 items-center justify-center gap-4 bg-canvas">
+          {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="w-64 h-36 rounded-lg object-cover" style={{ boxShadow: "0 0 0 0.5px #00000026, 0 12px 32px #00000026" }} /> : null}
           <Text class="text-[13px] text-muted-foreground">
             {job().state.kind === "queued"
               ? t("live.queued")
@@ -440,7 +446,7 @@ function Live() {
           </Text>
         </View>
       )}
-    </View>
+    </>
   );
 }
 
@@ -449,13 +455,21 @@ const finishedView = signal<"video" | "compare">("video");
 function Finished() {
   const job = untracked(() => selected()!);
   const s = job.state.kind === "done" ? job.state : null;
+  // An image compares with its source at full size; a video with the last preview frame.
+  const comparing = () => job.info.image || (finishedView() === "compare" && job.preview !== null);
+  const compare = createCompare({
+    input: () => (job.info.image ? job.input : job.preview!.input),
+    output: () => (job.info.image ? job.output : job.preview!.output),
+    aspect: () => job.info.width / job.info.height,
+  });
   return (
-    <View class="flex-1 px-5 pb-4 gap-3">
-      <View class="flex-row items-center gap-2 min-h-[28px]">
+    <>
+      <Toolbar>{comparing() ? <compare.Tools /> : null}</Toolbar>
+      <StatusBar>
         <View class="flex-1 flex-row items-center gap-4">
-          <View class="flex-row items-center gap-1.5 rounded-full bg-chip px-2.5 py-1">
-            <Icon name="check" size={12} color="success" />
-            <Text class="text-[11px] font-semibold text-success">{t("finished.badge")}</Text>
+          <View class="flex-row items-center gap-1.5">
+            <Icon name="check" size={13} color="success" />
+            <Text class="text-[13px] font-semibold text-foreground">{t("finished.badge")}</Text>
           </View>
           {s ? <Stat icon="clock" text={duration(s.elapsed)} /> : null}
           {s && !job.info.image ? <Stat icon="gauge" text={fps(s.elapsed / Math.max(1, s.frames))} /> : null}
@@ -473,17 +487,15 @@ function Finished() {
         ) : null}
         <Button label={t("finished.reveal")} icon="folder" onPress={() => revealPath(job.output)} />
         <Button label={t("finished.open")} icon="external" onPress={() => openPath(job.output)} />
-      </View>
-      {job.info.image ? (
-        <Compare input={() => job.input} output={() => job.output} aspect={() => job.info.width / job.info.height} />
-      ) : finishedView() === "compare" && job.preview ? (
-        <Compare input={() => job.preview!.input} output={() => job.preview!.output} aspect={() => job.info.width / job.info.height} />
+      </StatusBar>
+      {comparing() ? (
+        <compare.Stage />
       ) : (
-        <View class="flex-1 rounded-xl overflow-hidden bg-black">
+        <View class="flex-1 bg-black">
           <Video src={fileUrl(job.output)} controls paused class="flex-1" />
         </View>
       )}
-    </View>
+    </>
   );
 }
 

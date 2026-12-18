@@ -1,7 +1,7 @@
 import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent } from "nsh";
 import { Slider } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Icon, Segmented, icons } from "./ui";
+import { Icon, Segmented, Glass, Tip, compact, icons } from "./ui";
 
 export type CompareMode = "split" | "swipe" | "onion";
 
@@ -16,15 +16,19 @@ export function fileUrl(path: string) {
   return "file://" + path.split("/").map(encodeURIComponent).join("/");
 }
 
-/** The largest box of `aspect` (width over height) inside `size`, centred. */
+/** The room kept around the frame at no zoom; zoomed, the frame runs to the pane's edges. */
+const MARGIN = 20;
+
+/** The largest box of `aspect` (width over height) inside `size` less its margin, centred. */
 function fit(size: { width: number; height: number }, aspect: number) {
-  const width = Math.min(size.width, size.height * aspect);
+  const room = { width: Math.max(0, size.width - 2 * MARGIN), height: Math.max(0, size.height - 2 * MARGIN) };
+  const width = Math.min(room.width, room.height * aspect);
   const height = width / aspect;
   return { width, height, left: (size.width - width) / 2, top: (size.height - height) / 2 };
 }
 
 /** The frame's corner radius at no zoom; it shrinks as the frame grows, so the corners look the same. */
-const RADIUS = 10;
+const RADIUS = 8;
 
 type Box = ReturnType<typeof fit>;
 
@@ -47,8 +51,9 @@ function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; 
 /**
  * Before and after of one frame, zoomed with the trackpad: side by side (the two panes zoom
  * and pan together), as one image split by a line dragged left and right, or as onion skin.
+ * `Stage` is the canvas, `Tools` its controls, for the toolbar.
  */
-export function Compare(props: { input: () => string; output: () => string; aspect: () => number }) {
+export function createCompare(props: { input: () => string; output: () => string; aspect: () => number }) {
   const size = signal({ width: 0, height: 0 });
   // The job behind `props.aspect` changes at every progress event; its aspect does not.
   const aspect = computed(() => props.aspect());
@@ -79,9 +84,7 @@ export function Compare(props: { input: () => string; output: () => string; aspe
 
   /** A zoomable pane whose content is the viewport's size, holding the frame box `children` draws in. */
   const Pane = (pane: { index: number; children: (box: Box) => JSX.Element }) => (
-    // The scroll view stays square: rounded, its corners grow with the zoom. Clipping in a parent
-    // instead cuts the zoomed frame back to its unzoomed box, so the rounded backdrop clips nothing.
-    <View class="flex-1 rounded-xl bg-canvas">
+    <View class="flex-1">
       <Scroll
         ref={(ref: ScrollRef) => (panes[pane.index] = ref)}
         testID={`pane-${pane.index}`}
@@ -122,11 +125,12 @@ export function Compare(props: { input: () => string; output: () => string; aspe
   const box = () => fit(size(), aspect());
 
   const Split = () => (
-    <View class="flex-1 flex-row gap-2">
+    <View class="flex-1 flex-row">
       <View class="flex-1">
         <Pane index={0}>{(box) => frame(box, props.input)}</Pane>
         <Badge text={t("compare.original")} side="left" box={box} />
       </View>
+      <View class="w-px bg-border" />
       <View class="flex-1">
         <Pane index={1}>{(box) => frame(box, props.output)}</Pane>
         <Badge text="RelayVSR" side="left" accent box={box} />
@@ -184,6 +188,23 @@ export function Compare(props: { input: () => string; output: () => string; aspe
         )}
       </Pane>
       <Badge text={`RelayVSR ${Math.round(onion() * 100)}%`} side="left" accent box={box} />
+      <View class="absolute left-0 right-0 bottom-4 items-center" style={{ pointerEvents: "box-none" }}>
+        <Glass class="gap-2.5 px-4">
+          <Text class="text-[11px] font-medium text-foreground">{t("compare.original")}</Text>
+          <Slider
+            class="w-44 h-5 justify-center"
+            min={0}
+            max={100}
+            value={onion() * 100}
+            onChange={(e) => onion.set((e.value as number) / 100)}
+            trackClass="h-1 rounded-full bg-track"
+            rangeClass="h-1 rounded-full bg-primary"
+            thumbClass="w-[22px] h-4 rounded-full bg-white shadow-md transition-transform duration-150 active:scale-110"
+            thumbStyle={{ boxShadow: "0 0 0 0.5px #0000001f, 0 1px 4px #00000033" }}
+          />
+          <Text class="text-[11px] font-medium text-foreground">RelayVSR</Text>
+        </Glass>
+      </View>
     </View>
   );
 
@@ -194,54 +215,43 @@ export function Compare(props: { input: () => string; output: () => string; aspe
     mode.set(value);
   };
 
-  return (
-    <View class="flex-1 gap-3">
-      {mode() === "split" ? <Split /> : mode() === "swipe" ? <Swipe /> : <Onion />}
-      <View class="flex-row items-center gap-3 h-8">
-        <View class="flex-1 flex-row items-center gap-3">
-          {mode() === "onion" ? (
-            <Slider
-              class="w-44 h-5 justify-center"
-              min={0}
-              max={100}
-              value={onion() * 100}
-              onChange={(e) => onion.set((e.value as number) / 100)}
-              trackClass="h-1 rounded-full bg-track"
-              rangeClass="h-1 rounded-full bg-primary"
-              thumbClass="size-4 rounded-full bg-white border border-border shadow-md transition-transform duration-150 active:scale-110"
-            />
-          ) : (
-            <Text class="text-[11px] text-muted-foreground line-clamp-1">
-              {mode() === "swipe" ? t("compare.hintSwipe") : t("compare.hint")}
-            </Text>
-          )}
+  const Stage = () => <View class="flex-1 bg-canvas">{mode() === "split" ? <Split /> : mode() === "swipe" ? <Swipe /> : <Onion />}</View>;
+
+  const step = "size-7 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover";
+  const Tools = () => (
+    <>
+      {() => {
+        // Narrow, the modes show their glyphs alone and say their names in the tooltips.
+        const narrow = compact();
+        const option = (value: CompareMode, hint: "compare.hint" | "compare.hintSwipe") => ({
+          value,
+          icon: value,
+          label: narrow ? undefined : t(`compare.${value}`),
+          tooltip: narrow ? t(`compare.${value}`) : t(hint),
+        });
+        return (
+          <Segmented
+            id="mode"
+            size="toolbar"
+            options={[option("split", "compare.hint"), option("swipe", "compare.hintSwipe"), option("onion", "compare.hint")]}
+            value={mode}
+            onChange={setMode}
+          />
+        );
+      }}
+      <Glass class="px-1">
+        <View role="button" testID="zoom-out" accessibilityLabel={t("compare.zoomOut")} tooltip={<Tip text={t("compare.zoomOut")} />} onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class={step}>
+          <Icon name="minus" size={15} color="foreground" />
         </View>
-        <Segmented
-          id="mode"
-          size="md"
-          options={[
-            { value: "split" as const, label: t("compare.split"), icon: "split" },
-            { value: "swipe" as const, label: t("compare.swipe"), icon: "swipe" },
-            { value: "onion" as const, label: t("compare.onion"), icon: "onion" },
-          ]}
-          value={mode}
-          onChange={setMode}
-        />
-        <View class="flex-1 flex-row items-center justify-end gap-1.5">
-          <View class="flex-row items-center rounded-lg bg-segment p-[3px]">
-            <View role="button" testID="zoom-out" accessibilityLabel={t("compare.zoomOut")} onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class="size-[26px] items-center justify-center rounded-md transition-all duration-150 hover:bg-segment-hover active:scale-90">
-              <Icon name="minus" size={14} color="foreground" />
-            </View>
-            <Text class="w-12 text-center text-xs font-medium tabular-nums text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
-            <View role="button" testID="zoom-in" accessibilityLabel={t("compare.zoomIn")} onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class="size-[26px] items-center justify-center rounded-md transition-all duration-150 hover:bg-segment-hover active:scale-90">
-              <Icon name="plus" size={14} color="foreground" />
-            </View>
-          </View>
-          <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} onPress={() => zoomAll(1)} class="size-8 items-center justify-center rounded-lg bg-segment transition-all duration-150 hover:bg-segment-hover active:scale-90">
-            <Icon name="fit" size={15} color="foreground" />
-          </View>
+        <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} tooltip={<Tip text={t("compare.fit")} />} onPress={() => zoomAll(1)} class="h-7 w-12 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover">
+          <Text class="text-xs font-medium tabular-nums text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
         </View>
-      </View>
-    </View>
+        <View role="button" testID="zoom-in" accessibilityLabel={t("compare.zoomIn")} tooltip={<Tip text={t("compare.zoomIn")} />} onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class={step}>
+          <Icon name="plus" size={15} color="foreground" />
+        </View>
+      </Glass>
+    </>
   );
+
+  return { Stage, Tools };
 }

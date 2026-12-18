@@ -3,8 +3,8 @@
 A Mac app for upscaling videos and images with RelayVSR, built with [nsh](https://nsh.dev/). It
 queues them and runs them one at a time through the `relayvsr` command in `crates/relayvsr`.
 
-- **Batch queue.** Drop videos or images on the window or choose them with "加入". New tasks take
-  the scale set in the toolbar; a queued task can still switch between x2 and x4. Each result is
+- **Batch queue.** Drop videos or images on the window or choose them with the + button in the
+  toolbar. New tasks take the scale set beside it; a queued task can still switch between x2 and x4. Each result is
   written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`. An image becomes
   `<name>.x4.jpg` if it was a JPEG and `<name>.x4.png` otherwise (keeping transparency), with the
   source's extension added to the name when two inputs would write the same file. Rows show a
@@ -15,9 +15,10 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   estimating queued tasks from the speed measured so far per input megapixel. The Dock icon shows
   the running task's progress.
 - **Preview.** While a task runs, the latest frame shows before and after, zoomable with the
-  trackpad (pinch, double-click, or the − and + buttons) in three views: 分割畫面 (side by side,
-  zoomed together), 左右拉 (drag the divider across one image) and 洋蔥皮 (fade between them).
-  "暫停更新" holds a frame to look at. A finished task plays its video, or shows its last frame.
+  trackpad (pinch, double-click, or the − and + in the toolbar; the percentage between them
+  returns to the whole frame) in three views chosen in the toolbar: 分割畫面 (side by side, zoomed
+  together), 左右拉 (drag the divider across one image) and 洋蔥皮 (fade between them, with the
+  slider floating over the frame). "暫停更新" holds a frame to look at. A finished task plays its video, or shows its last frame.
   A finished image opens in the same views against its source, at full size.
 - **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
   (auto, light or dark). Output sets the default scale, encoder and decoder for new tasks.
@@ -41,7 +42,9 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
 
 The interface text lives in `locales/app.yml`, one entry per key with its English and Traditional
 Chinese text. The colors are the `theme` in `nsh.json`, light and dark, with a few tokens of the
-app's own (`canvas`, `segment`, `track`, `grouped`); the icons are the SVGs in `icons/`, tinted
+app's own (`canvas`, `fill`, `segment`, `track`, `grouped`, `glass`, `tertiary`). The grays are
+neutral, as the system's are, and the brand purple is the only tint. The toolbar's controls sit
+on Liquid Glass on macOS 26 and later, and on a translucent fill before it; the icons are the SVGs in `icons/`, tinted
 with opaque theme colors.
 
 ## Running it
