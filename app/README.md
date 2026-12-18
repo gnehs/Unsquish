@@ -97,7 +97,9 @@ macOS 26 runner and publishes the disk image as a GitHub release. A tag with a `
 workflow of `gnehs/homebrew-tap`, which moves the `unsquish` cask to it
 (`brew install --cask gnehs/tap/unsquish`); that needs a `HOMEBREW_TAP_TOKEN` secret allowed to
 run the tap's workflows. The workflow can also be run by hand, which builds the
-disk image as an artifact without a release. The app is not notarized, so a downloaded copy needs
+disk image as an artifact without a release. It also runs on pushes to `main` that change the
+Rust code, only to keep the build cache: a tag's run can restore the cache `main` saved, never
+another tag's. The app is not notarized, so a downloaded copy needs
 its quarantine attribute removed once; the release notes say how.
 
 ## Limits

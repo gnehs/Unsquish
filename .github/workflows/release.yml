@@ -4,6 +4,17 @@ on:
   push:
     tags:
       - "*.*.*"
+    # A tag's run restores caches of the default branch only, never another tag's, so main
+    # builds whenever what cargo compiles changes and keeps the cache the releases start from.
+    branches:
+      - main
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - kernels/metal/**
+      - scripts/package-macos.sh
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -37,6 +48,11 @@ jobs:
         with:
           prefix-key: v1-rust-macos26
           cache-on-failure: false
+          # mlx-sys installs MLX's kernels here, outside target; a restored target does not
+          # rebuild them, so the two are kept together.
+          cache-directories: ~/.mlx
+          # A cache saved by a tag is one no other run can restore.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install the Metal toolchain
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
@@ -63,6 +79,7 @@ jobs:
         run: scripts/package-macos.sh "${{ steps.version.outputs.value }}"
 
       - name: Upload macOS DMG
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: unsquish-macos-arm64-dmg
