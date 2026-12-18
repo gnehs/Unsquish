@@ -28,7 +28,7 @@ use serde_json::json;
 
 const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
-[--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
+[--upscale-every-frame] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
 /// Longest side of preview images, in pixels: enough for a viewer to zoom into 4K output.
 const PREVIEW_SIZE: usize = 3840;
@@ -46,6 +46,8 @@ struct Args {
     scale: usize,
     encoder: Encoder,
     decoder: Decoder,
+    /// Run the models on every frame of a still shot rather than repeating one upscaled frame.
+    every_frame: bool,
     json: bool,
     preview_dir: Option<PathBuf>,
     preview_interval: f64,
@@ -63,6 +65,7 @@ fn parse_args() -> Result<Args, String> {
         scale: 4,
         encoder: Encoder::X264,
         decoder: Decoder::Software,
+        every_frame: false,
         json: false,
         preview_dir: None,
         preview_interval: 2.0,
@@ -82,6 +85,7 @@ fn parse_args() -> Result<Args, String> {
             },
             "--encoder" => args.encoder = value("--encoder")?.parse()?,
             "--decoder" => args.decoder = value("--decoder")?.parse()?,
+            "--upscale-every-frame" => args.every_frame = true,
             "--progress" => {
                 args.json = match value("--progress")?.as_str() {
                     "json" => true,
@@ -336,7 +340,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     );
     let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
     let flash = FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?;
-    let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed)?;
+    let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed)?.reuse_still(!args.every_frame);
 
     let size = (scale * info.width, scale * info.height);
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {

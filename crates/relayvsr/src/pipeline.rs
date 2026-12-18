@@ -13,6 +13,29 @@ use crate::wan::model::{euler_step, WanModel, WanStream};
 const TIMESTEP: f32 = 1000.0;
 const SIGMAS: (f32, f32) = (1.0, 0.0);
 
+/// Two decoded frames show the same picture when no channel of any pixel moved by more than
+/// `MAX_PIXEL_CHANGE` and no channel's mean moved by more than `MAX_MEAN_SHIFT`. A still image
+/// re-encoded by x264 (CRF 23 to 30, a keyframe every second) stays within 50 and 0.06 of its
+/// first frame; a 2x14 cursor appearing moves 28 pixels by over 160, and a ten-second fade to
+/// black moves the mean by 0.56 in its first frame.
+const MAX_PIXEL_CHANGE: u32 = 64;
+const MAX_MEAN_SHIFT: f64 = 0.5;
+
+fn same_picture(a: &[u8], b: &[u8]) -> bool {
+    let mut shift = [0i64; 3];
+    for (pa, pb) in a.chunks_exact(3).zip(b.chunks_exact(3)) {
+        for c in 0..3 {
+            let d = pa[c] as i32 - pb[c] as i32;
+            if d.unsigned_abs() > MAX_PIXEL_CHANGE {
+                return false;
+            }
+            shift[c] += d as i64;
+        }
+    }
+    let pixels = (a.len() / 3).max(1) as f64;
+    shift.iter().all(|&s| (s as f64 / pixels).abs() <= MAX_MEAN_SHIFT)
+}
+
 pub struct Upscaler<'a> {
     wan: &'a WanModel,
     flash: &'a FlashModel,
@@ -20,6 +43,7 @@ pub struct Upscaler<'a> {
     seed: u64,
     height: usize,
     width: usize,
+    reuse_still: bool,
 }
 
 /// One input frame as given, and normalized to [-1, 1] and padded: `[1, H', W', 3]`.
@@ -89,7 +113,13 @@ impl<'a> Upscaler<'a> {
         if wan.config().upscale_factor() as usize != flash.scale() {
             return Err(Error::Checkpoint("the Wan and Flash checkpoints are for different scales".into()));
         }
-        Ok(Self { wan, flash, window_size: 16, seed, height, width })
+        Ok(Self { wan, flash, window_size: 16, seed, height, width, reuse_still: true })
+    }
+
+    /// Whether a still shot repeats its upscaled frame instead of running the models on every
+    /// frame of it. On by default.
+    pub fn reuse_still(self, reuse_still: bool) -> Self {
+        Self { reuse_still, ..self }
     }
 
     /// Output size over input size: 2 or 4, set by the checkpoints.
@@ -143,12 +173,16 @@ impl<'a> Upscaler<'a> {
 
     /// Upscale `frames` (RGB24, `[H, W, 3]`) in order, passing each frame's index, input and
     /// result to `emit`. Memory holds one window of input frames.
+    ///
+    /// Once a whole window shows one picture, the frames after it that still show that picture
+    /// get the window's last upscaled frame, and the next window starts where the picture
+    /// changes: the models see the still shot end after one window.
     pub fn run(
         &self,
         frames: impl IntoIterator<Item = Result<Vec<u8>>>,
         mut emit: impl FnMut(usize, &[u8], Vec<u8>) -> Result<()>,
     ) -> Result<()> {
-        let mut frames = frames.into_iter().enumerate().map(|(i, rgb)| self.frame(i, rgb?));
+        let mut frames = frames.into_iter().enumerate().map(|(i, rgb)| self.frame(i, rgb?)).peekable();
         let Some(first) = frames.next().transpose()? else {
             return Err(Error::Video("the input has no frames".into()));
         };
@@ -169,12 +203,18 @@ impl<'a> Upscaler<'a> {
                 Some(end) => Some(self.keyframe(&mut wan, end)?),
                 None => None,
             };
+            let still = self.reuse_still && full && window.iter().all(|frame| same_picture(&start.rgb, &frame.rgb));
             let mut stream = self.flash.begin_stream(&start_key.prepared, &end_key.as_ref().unwrap_or(&start_key).prepared)?;
+            let mut last = vec![];
             for (offset, frame) in std::iter::once(&start).chain(&window).enumerate() {
                 let prediction = self.flash.decode(&mut stream, &frame.pixels)?;
                 // The window's first frame was the previous window's last; it only refills history.
                 if first_window || offset > 0 {
-                    emit(frame.index, &frame.rgb, self.to_rgb(&prediction)?)?;
+                    let rgb = self.to_rgb(&prediction)?;
+                    if still && offset == window.len() {
+                        last = rgb.clone();
+                    }
+                    emit(frame.index, &frame.rgb, rgb)?;
                 }
             }
             first_window = false;
@@ -182,6 +222,43 @@ impl<'a> Upscaler<'a> {
                 (Some(end), Some(key)) if full => (start, start_key) = (end, key),
                 _ => return Ok(()),
             }
+            if still {
+                while let Some(frame) = frames.next_if(|f| f.as_ref().is_ok_and(|f| same_picture(&start.rgb, &f.rgb))) {
+                    let frame = frame?;
+                    emit(frame.index, &frame.rgb, last.clone())?;
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_picture;
+
+    fn picture() -> Vec<u8> {
+        (0..64 * 48 * 3).map(|i| ((i * 37) % 200 + 20) as u8).collect()
+    }
+
+    #[test]
+    fn codec_noise_is_the_same_picture() {
+        let a = picture();
+        let b: Vec<u8> = a.iter().enumerate().map(|(i, &v)| if i % 2 == 0 { v + 3 } else { v - 3 }).collect();
+        assert!(same_picture(&a, &b));
+    }
+
+    #[test]
+    fn a_small_new_object_is_a_new_picture() {
+        let a = picture();
+        let mut b = a.clone();
+        b[3000..3006].fill(255);
+        assert!(!same_picture(&a, &b));
+    }
+
+    #[test]
+    fn the_start_of_a_fade_is_a_new_picture() {
+        let a = picture();
+        let b: Vec<u8> = a.iter().map(|&v| v - 1).collect();
+        assert!(!same_picture(&a, &b));
     }
 }
