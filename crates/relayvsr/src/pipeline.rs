@@ -53,6 +53,14 @@ struct Frame {
     pixels: Array,
 }
 
+/// One upscaled frame, RGB24 `[sH, sW, 3]`, in input order.
+pub struct Upscaled {
+    pub index: usize,
+    pub rgb: Vec<u8>,
+    /// A copy of the frame before, inside a still shot, rather than the models' work.
+    pub repeated: bool,
+}
+
 struct Keyframe {
     prepared: PreparedCondition,
 }
@@ -171,8 +179,8 @@ impl<'a> Upscaler<'a> {
         Ok(rgb.as_slice::<u8>().to_vec())
     }
 
-    /// Upscale `frames` (RGB24, `[H, W, 3]`) in order, passing each frame's index, input and
-    /// result to `emit`. Memory holds one window of input frames.
+    /// Upscale `frames` (RGB24, `[H, W, 3]`), passing each result to `emit` in order. Memory
+    /// holds one window of input frames.
     ///
     /// Once a whole window shows one picture, the frames after it that still show that picture
     /// get the window's last upscaled frame, and the next window starts where the picture
@@ -180,7 +188,7 @@ impl<'a> Upscaler<'a> {
     pub fn run(
         &self,
         frames: impl IntoIterator<Item = Result<Vec<u8>>>,
-        mut emit: impl FnMut(usize, &[u8], Vec<u8>) -> Result<()>,
+        mut emit: impl FnMut(Upscaled) -> Result<()>,
     ) -> Result<()> {
         let mut frames = frames.into_iter().enumerate().map(|(i, rgb)| self.frame(i, rgb?)).peekable();
         let Some(first) = frames.next().transpose()? else {
@@ -214,7 +222,7 @@ impl<'a> Upscaler<'a> {
                     if still && offset == window.len() {
                         last = rgb.clone();
                     }
-                    emit(frame.index, &frame.rgb, rgb)?;
+                    emit(Upscaled { index: frame.index, rgb, repeated: false })?;
                 }
             }
             first_window = false;
@@ -224,8 +232,7 @@ impl<'a> Upscaler<'a> {
             }
             if still {
                 while let Some(frame) = frames.next_if(|f| f.as_ref().is_ok_and(|f| same_picture(&start.rgb, &f.rgb))) {
-                    let frame = frame?;
-                    emit(frame.index, &frame.rgb, last.clone())?;
+                    emit(Upscaled { index: frame?.index, rgb: last.clone(), repeated: true })?;
                 }
             }
         }

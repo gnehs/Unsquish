@@ -29,9 +29,9 @@ fn main() -> relayvsr::error::Result<()> {
     let start = Instant::now();
     let mut last = start;
     let mut gaps = vec![];
-    upscaler.run(input.into_iter().map(Ok), |index, _, rgb| {
+    upscaler.run(input.into_iter().map(Ok), |frame| {
         let now = Instant::now();
-        gaps.push((index, (now - last).as_secs_f64(), rgb.len()));
+        gaps.push((frame.index, (now - last).as_secs_f64(), frame.rgb.len()));
         last = now;
         Ok(())
     })?;

@@ -42,8 +42,8 @@ fn main() -> relayvsr::error::Result<()> {
         let upscaler = Upscaler::new(&wan, &flash, height, width, 42)?.reuse_still(reuse);
         let mut out = vec![];
         let start = Instant::now();
-        upscaler.run(frames.iter().cloned().map(Ok), |_, _, rgb| {
-            out.push(rgb);
+        upscaler.run(frames.iter().cloned().map(Ok), |frame| {
+            out.push(frame.rgb);
             Ok(())
         })?;
         println!("reuse={reuse}: {} frames in {:.1} s", out.len(), start.elapsed().as_secs_f64());

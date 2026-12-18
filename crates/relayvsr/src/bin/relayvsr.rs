@@ -22,7 +22,7 @@ use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::int8::neural_accelerators;
 use relayvsr::letterbox::{Composed, Crop};
-use relayvsr::pipeline::Upscaler;
+use relayvsr::pipeline::{Upscaled, Upscaler};
 use relayvsr::video::{is_image, probe, read_image, sample_frames, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
@@ -411,9 +411,13 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     });
     let mut warned_bars = false;
     let started = Instant::now();
-    let mut finished_at: Vec<f64> = vec![];
-    upscaler.run(frames, |index, _, picture| {
-        let done = finished_at.len() + 1;
+    let mut done = 0;
+    // Seconds from the frame before to each frame the models upscaled. Repeated frames inside
+    // a still shot, and the time spent writing them, stay out of the rate.
+    let mut upscale_seconds: Vec<f64> = vec![];
+    let mut last_emitted = 0.0;
+    upscaler.run(frames, |Upscaled { index, rgb: picture, repeated }| {
+        done += 1;
         let input = uncut.recv().expect("every frame the models upscale was read");
         let Composed { rgb: output, bars_lit } = crop.compose(&input, picture, scale);
         if bars_lit && !warned_bars {
@@ -428,9 +432,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         }
         writer.write(output)?;
         let elapsed = started.elapsed().as_secs_f64();
-        finished_at.push(elapsed);
-        let recent = finished_at.len().saturating_sub(RATE_WINDOW + 1);
-        let per_frame = (elapsed - if recent > 0 { finished_at[recent] } else { 0.0 }) / (done - recent).max(1) as f64;
+        if !repeated {
+            upscale_seconds.push(elapsed - last_emitted);
+        }
+        last_emitted = elapsed;
+        let recent = &upscale_seconds[upscale_seconds.len().saturating_sub(RATE_WINDOW)..];
+        let per_frame = recent.iter().sum::<f64>() / recent.len().max(1) as f64;
         let eta = total.map(|t| t.saturating_sub(done) as f64 * per_frame);
         reporter.event(
             json!({"event": "progress", "frame": index, "done": done, "total": total, "elapsed": elapsed, "seconds_per_frame": per_frame, "eta": eta}),
@@ -441,7 +448,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     writer.finish()?;
     let elapsed = started.elapsed().as_secs_f64();
     let peak = mlx_rs::memory::peak_memory()? as f64 / (1u64 << 30) as f64;
-    let count = finished_at.len();
+    let count = done;
     reporter.event(
         json!({"event": "done", "output": args.output, "frames": count, "elapsed": elapsed, "peak_memory_gib": peak}),
         || format!("{count} frames in {elapsed:.1} s ({:.2} s per frame), peak GPU memory {peak:.1} GiB", elapsed / count.max(1) as f64),
