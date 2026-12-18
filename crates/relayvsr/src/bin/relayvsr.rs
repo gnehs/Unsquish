@@ -21,14 +21,15 @@ use mlx_rs::Dtype;
 use relayvsr::checkpoint::Checkpoint;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::int8::neural_accelerators;
+use relayvsr::letterbox::{Composed, Crop};
 use relayvsr::pipeline::Upscaler;
-use relayvsr::video::{is_image, probe, read_image, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
+use relayvsr::video::{is_image, probe, read_image, sample_frames, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
 const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
-[--upscale-every-frame] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
+[--upscale-every-frame] [--upscale-black-bars] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
 /// Longest side of preview images, in pixels: enough for a viewer to zoom into 4K output.
 const PREVIEW_SIZE: usize = 3840;
@@ -48,6 +49,8 @@ struct Args {
     decoder: Decoder,
     /// Run the models on every frame of a still shot rather than repeating one upscaled frame.
     every_frame: bool,
+    /// Run the models on black bars around the picture rather than filling them in.
+    black_bars: bool,
     json: bool,
     preview_dir: Option<PathBuf>,
     preview_interval: f64,
@@ -66,6 +69,7 @@ fn parse_args() -> Result<Args, String> {
         encoder: Encoder::X264,
         decoder: Decoder::Software,
         every_frame: false,
+        black_bars: false,
         json: false,
         preview_dir: None,
         preview_interval: 2.0,
@@ -86,6 +90,7 @@ fn parse_args() -> Result<Args, String> {
             "--encoder" => args.encoder = value("--encoder")?.parse()?,
             "--decoder" => args.decoder = value("--decoder")?.parse()?,
             "--upscale-every-frame" => args.every_frame = true,
+            "--upscale-black-bars" => args.black_bars = true,
             "--progress" => {
                 args.json = match value("--progress")?.as_str() {
                     "json" => true,
@@ -275,6 +280,9 @@ fn check_image_memory(scale: usize, width: usize, height: usize) -> Result<Optio
     Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, scale, size: (width, height) })
 }
 
+/// Frames sampled across a video to find its black bars.
+const BAR_SAMPLES: usize = 24;
+
 /// Where the upscaled frames go: an MP4, or one image.
 enum Output {
     Video(FrameWriter),
@@ -324,6 +332,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             );
         }
     }
+    let crop = match (&image, total) {
+        (None, Some(frames)) if !args.black_bars => {
+            Crop::detect(&sample_frames(&args.input, &info, args.start_frame, frames, BAR_SAMPLES)?, info.width, info.height)
+        }
+        _ => Crop::whole(info.width, info.height),
+    };
     reporter.event(
         json!({
             "event": "start",
@@ -335,12 +349,20 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             "fps": info.fps,
             "output": args.output,
             "image": image.is_some(),
+            "picture": (!crop.is_whole()).then(|| json!({"x": crop.x, "y": crop.y, "width": crop.width, "height": crop.height})),
         }),
-        || format!("{}x{} at {} fps, {} frames", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string())),
+        || {
+            let picture = if crop.is_whole() {
+                String::new()
+            } else {
+                format!(", picture {}x{} at ({}, {}) inside black bars", crop.width, crop.height, crop.x, crop.y)
+            };
+            format!("{}x{} at {} fps, {} frames{picture}", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string()))
+        },
     );
     let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
     let flash = FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?;
-    let upscaler = Upscaler::new(&wan, &flash, info.height, info.width, args.seed)?.reuse_still(!args.every_frame);
+    let upscaler = Upscaler::new(&wan, &flash, crop.height, crop.width, args.seed)?.reuse_still(!args.every_frame);
 
     let size = (scale * info.width, scale * info.height);
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
@@ -378,12 +400,31 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         None => None,
     };
 
+    // The models see the picture inside the bars; each whole frame waits here until its
+    // upscaled picture comes back, in the same order.
+    let (whole_frames, uncut) = std::sync::mpsc::channel();
+    let frames = frames.map(move |frame: relayvsr::error::Result<Vec<u8>>| {
+        let frame = frame?;
+        let picture = crop.cut(&frame);
+        let _ = whole_frames.send(frame);
+        Ok(picture)
+    });
+    let mut warned_bars = false;
     let started = Instant::now();
     let mut finished_at: Vec<f64> = vec![];
-    upscaler.run(frames, |index, input, output| {
+    upscaler.run(frames, |index, _, picture| {
         let done = finished_at.len() + 1;
+        let input = uncut.recv().expect("every frame the models upscale was read");
+        let Composed { rgb: output, bars_lit } = crop.compose(&input, picture, scale);
+        if bars_lit && !warned_bars {
+            warned_bars = true;
+            reporter.event(
+                json!({"event": "warning", "code": "bars_lit", "frame": index}),
+                || format!("frame {index} has more than black in its bars: they are upscaled bilinearly there; --upscale-black-bars runs the models on them"),
+            );
+        }
         if let Some(previews) = &mut previews {
-            previews.offer(index, input, &output, Some(done) == total);
+            previews.offer(index, &input, &output, Some(done) == total);
         }
         writer.write(output)?;
         let elapsed = started.elapsed().as_secs_f64();

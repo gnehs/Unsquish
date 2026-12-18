@@ -9,6 +9,7 @@ pub mod error;
 pub mod flash;
 pub mod int8;
 pub mod kernels;
+pub mod letterbox;
 pub mod nn;
 pub mod pipeline;
 pub mod video;

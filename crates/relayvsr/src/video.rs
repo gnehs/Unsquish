@@ -133,6 +133,27 @@ impl Drop for FrameReader {
     }
 }
 
+/// `count` RGB24 frames spread evenly over frames `start..start + frames`, each decoded after a
+/// seek. A sample past the end, as an estimated frame count can put it, is left out.
+pub fn sample_frames(path: &Path, info: &VideoInfo, start: usize, frames: usize, count: usize) -> Result<Vec<Vec<u8>>> {
+    let size = info.width * info.height * 3;
+    let mut samples = vec![];
+    for i in 0..count {
+        let frame = start as f64 + (i as f64 + 0.5) * frames as f64 / count as f64;
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error", "-noautorotate", "-ss", &format!("{:.3}", frame / info.fps), "-i"])
+            .arg(path)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
+        if output.stdout.len() == size {
+            samples.push(output.stdout);
+        }
+    }
+    Ok(samples)
+}
+
 /// Where the output's audio comes from: the source file's range that the frames cover.
 pub struct AudioSource<'a> {
     pub path: &'a Path,
