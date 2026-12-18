@@ -17,7 +17,7 @@ test("a batch of two videos at x4 and x2 runs in order with previews and estimat
   await app.waitUntil(
     () => {
       const texts = app.texts();
-      seen.estimate ||= texts.some((t) => /幀 · [\d.]+ fps · 剩 \d+:\d\d/.test(t));
+      seen.estimate ||= texts.some((t) => /影格 · [\d.]+ fps · 剩 \d+:\d\d/.test(t));
       seen.preview ||= texts.includes("暫停更新") && texts.includes("RelayVSR");
       seen.queueEstimate ||= texts.some((t) => t === "全部完成時間");
       return texts.filter((t) => t.startsWith("完成 ·")).length === 2;
