@@ -2,11 +2,11 @@
 
 [English](README.md) | 繁體中文
 
-Unsquish 用 [RelayVSR](https://github.com/kopperx/RelayVSR) 在 Apple silicon Mac 上把影片和圖片放大 ×2 或 ×4；GPU 有 neural accelerators 的機型（M5 以後）會用上它們。它包含一個有批次佇列與即時前後對照預覽的 Mac App，以及 App 背後執行的 `relayvsr` 指令，後者是從 PyTorch 移植到 Rust 與 [MLX](https://github.com/ml-explore/mlx) 的版本。
+Unsquish 在 Apple silicon Mac 上用 [RelayVSR](https://github.com/kopperx/RelayVSR) 把影片和圖片放大 ×2 或 ×4；機型的 GPU 若有 neural accelerators（M5 以後），就會用上它們。它是一個 Mac App，有批次佇列和即時前後對照預覽，背後還會執行 `relayvsr` 指令，後者是從 PyTorch 移植到 Rust 與 [MLX](https://github.com/ml-explore/mlx) 的版本。
 
 ![Unsquish 正在把 540p 影片放大 ×4，左邊是佇列，右邊是最新一格的前後對照預覽](docs/app.zh-Hant.webp)
 
-在 M5 Pro 上，80 格的 960×540 示範影片放大 ×4（到 3840×2160）約 50 秒，×2 則是 11 到 14 秒。PyTorch MPS 版本放大 ×4 要 240 秒。M1 到 M4 沒有 neural accelerators，會走較慢的路徑：在同一台 M5 Pro 上走這條路徑時，×4 要 153 秒、×2 要 35 秒，記憶體也多用 4 GB。目前還沒有在 M1 到 M4 實機上量測過。
+在 M5 Pro 上，80 格的 960×540 示範影片放大 ×4（到 3840×2160）約 50 秒，×2 則是 11 到 14 秒。PyTorch MPS 版本放大 ×4 要 240 秒。M1 到 M4 沒有 neural accelerators，會走較慢的路徑：在同一台 M5 Pro 上，這條路徑 ×4 要 153 秒、×2 要 35 秒，記憶體也多用 4 GB。目前還沒有在 M1 到 M4 實機上量測過。
 
 ## 安裝
 
