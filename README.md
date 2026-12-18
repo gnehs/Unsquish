@@ -1,5 +1,7 @@
 # Unsquish
 
+English | [繁體中文](README.zh-Hant.md)
+
 Unsquish upscales videos and images ×2 or ×4 on an Apple silicon Mac with
 [RelayVSR](https://github.com/kopperx/RelayVSR), on the GPU's neural accelerators where it has them
 (M5 and later). It is a Mac app with a batch queue and live before/after preview, and a `relayvsr`
