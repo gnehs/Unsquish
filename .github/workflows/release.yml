@@ -57,8 +57,25 @@ jobs:
       - name: Install the Metal toolchain
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
+      # brew takes twenty seconds to tap and pour what is one archive. This takes the archive and
+      # its checksum from the same formula, and leaves the install to brew when it cannot.
       - name: Install nsh
-        run: brew install longbridge/tap/nsh
+        run: |
+          archive() {
+            formula=$(curl -fsSL "$NSH_FORMULA") || return
+            url=$(printf '%s\n' "$formula" | sed -n 's/^  url "\(.*macos-arm64.*\)"$/\1/p')
+            sum=$(printf '%s\n' "$formula" | sed -n 's/^  sha256 "\(.*\)"$/\1/p')
+            [ -n "$url" ] && [ -n "$sum" ] || return
+            curl -fsSL "$url" -o "$RUNNER_TEMP/nsh.tar.gz" || return
+            echo "$sum  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 -c - || return
+            mkdir -p "$RUNNER_TEMP/nsh" || return
+            tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP/nsh" || return
+            nsh=$(find "$RUNNER_TEMP/nsh" -maxdepth 3 -type f -path '*/bin/nsh' | head -n 1)
+            [ -n "$nsh" ] && "$nsh" --version && dirname "$nsh" >> "$GITHUB_PATH"
+          }
+          archive || brew install longbridge/tap/nsh
+        env:
+          NSH_FORMULA: https://raw.githubusercontent.com/longbridge/homebrew-tap/HEAD/Formula/nsh.rb
 
       # nsh builds the app's runner from sources it writes to app/.nsh/rust, about eight minutes
       # from nothing. With those sources and what cargo built from them restored, it builds
@@ -96,15 +113,16 @@ jobs:
         run: scripts/package-macos.sh "${{ steps.version.outputs.value }}"
 
       # Like the Rust cache, only main's is one a release can restore. The key ends in what the
-      # runner was built from, so it is saved again only when that changes.
+      # runner was built from, so it is saved again only when that changes. nsh rewrites
+      # hack/.key on the build after the first, which changes nothing cargo builds.
       - name: Save the runner
-        if: github.ref == 'refs/heads/main' && steps.runner-cache.outputs.cache-matched-key != format('{0}{1}', steps.runner.outputs.key, hashFiles('app/.nsh/rust/**'))
+        if: github.ref == 'refs/heads/main' && steps.runner-cache.outputs.cache-matched-key != format('{0}{1}', steps.runner.outputs.key, hashFiles('app/.nsh/rust/**', '!app/.nsh/rust/hack/.key'))
         uses: actions/cache/save@v6
         with:
           path: |
             app/.nsh/rust
             app/.nsh/target
-          key: ${{ steps.runner.outputs.key }}${{ hashFiles('app/.nsh/rust/**') }}
+          key: ${{ steps.runner.outputs.key }}${{ hashFiles('app/.nsh/rust/**', '!app/.nsh/rust/hack/.key') }}
 
       - name: Upload macOS DMG
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
