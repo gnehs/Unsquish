@@ -9,9 +9,6 @@ compare.split:
 compare.swipe:
   en: "Swipe"
   zh-Hant: "左右拉"
-compare.onion:
-  en: "Onion skin"
-  zh-Hant: "洋蔥皮"
 compare.hint:
   en: "Pinch or double-click to zoom; both sides move together"
   zh-Hant: "雙指縮放或雙擊放大，兩邊同步移動"

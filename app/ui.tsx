@@ -12,7 +12,6 @@ import pause from "./icons/pause.svg";
 import play from "./icons/play.svg";
 import split from "./icons/split.svg";
 import swipe from "./icons/swipe.svg";
-import onion from "./icons/onion.svg";
 import download from "./icons/download.svg";
 import check from "./icons/check.svg";
 import alert from "./icons/alert.svg";
@@ -29,7 +28,7 @@ import chevronRight from "./icons/chevron-right.svg";
 import chevrons from "./icons/chevrons.svg";
 
 export const icons = {
-  plus, minus, settings, x, retry, folder, external, pause, play, split, swipe, onion,
+  plus, minus, settings, x, retry, folder, external, pause, play, split, swipe,
   download, check, alert, sun, sliders, model, film, clock, gauge, sparkles, image,
   chevronLeft, chevronRight, chevrons,
 };

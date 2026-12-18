@@ -1,14 +1,12 @@
 import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent } from "nsh";
-import { Slider } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Icon, Segmented, Glass, Tip, ToolbarItem, compact, icons } from "./ui";
 
-export type CompareMode = "split" | "swipe" | "onion";
+export type CompareMode = "split" | "swipe";
 
 /** Shared by every job, so the view stays as the user left it. */
 export const mode = signal<CompareMode>("swipe");
 const swipe = signal(0.5);
-const onion = signal(0.5);
 
 const MAX_ZOOM = 12;
 
@@ -50,7 +48,7 @@ function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; 
 
 /**
  * Before and after of one frame, zoomed with the trackpad: side by side (the two panes zoom
- * and pan together), as one image split by a line dragged left and right, or as onion skin.
+ * and pan together), or as one image split by a line dragged left and right.
  * `Stage` is the canvas, `Tools` its controls, for the toolbar.
  */
 export function createCompare(props: { input: () => string; output: () => string; aspect: () => number; narrow?: () => boolean }) {
@@ -115,11 +113,11 @@ export function createCompare(props: { input: () => string; output: () => string
   );
 
   // `src` is read inside the attribute, so a new preview swaps the image without rebuilding the pane.
-  const frame = (box: Box, src: () => string, opacity: () => number = () => 1) => (
+  const frame = (box: Box, src: () => string) => (
     <Image
       src={fileUrl(src())}
       class="absolute object-fill"
-      style={{ left: box.left, top: box.top, width: box.width, height: box.height, opacity: opacity(), borderRadius: RADIUS / zoom() }}
+      style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom() }}
     />
   );
   const box = () => fit(size(), aspect());
@@ -177,37 +175,6 @@ export function createCompare(props: { input: () => string; output: () => string
     );
   };
 
-  const Onion = () => (
-    <View class="flex-1">
-      <Pane index={0}>
-        {(box) => (
-          <View class="absolute inset-0">
-            {frame(box, props.input)}
-            {frame(box, props.output, onion)}
-          </View>
-        )}
-      </Pane>
-      <Badge text={`RelayVSR ${Math.round(onion() * 100)}%`} side="left" accent box={box} />
-      <View class="absolute left-0 right-0 bottom-4 items-center" style={{ pointerEvents: "box-none" }}>
-        <Glass class="gap-2.5 px-4">
-          <Text class="text-[11px] font-medium text-foreground">{t("compare.original")}</Text>
-          <Slider
-            class="w-44 h-5 justify-center"
-            min={0}
-            max={100}
-            value={onion() * 100}
-            onChange={(e) => onion.set((e.value as number) / 100)}
-            trackClass="h-1 rounded-full bg-track"
-            rangeClass="h-1 rounded-full bg-primary"
-            thumbClass="w-[22px] h-4 rounded-full bg-white shadow-md transition-transform duration-150 active:scale-110"
-            thumbStyle={{ boxShadow: "0 0 0 0.5px #0000001f, 0 1px 4px #00000033" }}
-          />
-          <Text class="text-[11px] font-medium text-foreground">RelayVSR</Text>
-        </Glass>
-      </View>
-    </View>
-  );
-
   const setMode = (value: CompareMode) => {
     if (mode() === value) return;
     panes.length = 0;
@@ -215,7 +182,7 @@ export function createCompare(props: { input: () => string; output: () => string
     mode.set(value);
   };
 
-  const Stage = () => <View class="flex-1 bg-canvas">{mode() === "split" ? <Split /> : mode() === "swipe" ? <Swipe /> : <Onion />}</View>;
+  const Stage = () => <View class="flex-1 bg-canvas">{mode() === "split" ? <Split /> : <Swipe />}</View>;
 
   const Tools = () => (
     <>
@@ -232,7 +199,7 @@ export function createCompare(props: { input: () => string; output: () => string
           <Segmented
             id="mode"
             size="toolbar"
-            options={[option("split", "compare.hint"), option("swipe", "compare.hintSwipe"), option("onion", "compare.hint")]}
+            options={[option("split", "compare.hint"), option("swipe", "compare.hintSwipe")]}
             value={mode}
             onChange={setMode}
           />
