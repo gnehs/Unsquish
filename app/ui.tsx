@@ -2,7 +2,6 @@ import { signal, computed, platform, windowSize, View, Text, Image, token, type 
 import { Select, Tooltip } from "nsh/base";
 
 import plus from "./icons/plus.svg";
-import minus from "./icons/minus.svg";
 import settings from "./icons/settings.svg";
 import x from "./icons/x.svg";
 import retry from "./icons/retry.svg";
@@ -28,7 +27,7 @@ import chevronRight from "./icons/chevron-right.svg";
 import chevrons from "./icons/chevrons.svg";
 
 export const icons = {
-  plus, minus, settings, x, retry, folder, external, pause, play, split, swipe,
+  plus, settings, x, retry, folder, external, pause, play, split, swipe,
   download, check, alert, sun, sliders, model, film, clock, gauge, sparkles, image,
   chevronLeft, chevronRight, chevrons,
 };

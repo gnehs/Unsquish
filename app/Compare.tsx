@@ -1,6 +1,6 @@
 import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent } from "nsh";
 import { t } from "nsh/i18n";
-import { Icon, Segmented, Glass, Tip, ToolbarItem, compact, icons } from "./ui";
+import { Segmented, compact, icons } from "./ui";
 
 export type CompareMode = "split" | "swipe";
 
@@ -205,13 +205,6 @@ export function createCompare(props: { input: () => string; output: () => string
           />
         );
       }}
-      <Glass class="px-1">
-        <ToolbarItem icon="minus" tooltip={t("compare.zoomOut")} testID="zoom-out" onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} />
-        <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} tooltip={<Tip text={t("compare.fit")} />} onPress={() => zoomAll(1)} class="h-7 w-12 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover">
-          <Text class="text-xs font-medium tabular-nums text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
-        </View>
-        <ToolbarItem icon="plus" tooltip={t("compare.zoomIn")} testID="zoom-in" onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} />
-      </Glass>
     </>
   );
 

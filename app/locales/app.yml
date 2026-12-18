@@ -15,15 +15,6 @@ compare.hint:
 compare.hintSwipe:
   en: "Drag across the frame to move the divider; pinch to zoom"
   zh-Hant: "拖曳畫面移動分隔線，雙指縮放細看"
-compare.zoomIn:
-  en: "Zoom in"
-  zh-Hant: "放大"
-compare.zoomOut:
-  en: "Zoom out"
-  zh-Hant: "縮小"
-compare.fit:
-  en: "Fit"
-  zh-Hant: "符合視窗"
 decoder.videotoolbox:
   en: "VideoToolbox hardware"
   zh-Hant: "VideoToolbox 硬體解碼"
