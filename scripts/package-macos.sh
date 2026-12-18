@@ -40,7 +40,7 @@ staging="$out/dmg"
 mkdir -p "$staging"
 cp -R "$app" "$staging/"
 ln -s /Applications "$staging/Applications"
-# LZFSE packs the image in a third of zlib's time, and smaller.
+# LZFSE makes the image a third smaller than zlib does, in the same time.
 hdiutil create -quiet -volname Unsquish -srcfolder "$staging" -format ULFO -ov "$out/Unsquish_$version.dmg"
 rm -rf "$staging"
 echo "$out/Unsquish_$version.dmg"
