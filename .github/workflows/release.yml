@@ -60,6 +60,23 @@ jobs:
       - name: Install nsh
         run: brew install longbridge/tap/nsh
 
+      # nsh builds the app's runner from sources it writes to app/.nsh/rust, about eight minutes
+      # from nothing. With those sources and what cargo built from them restored, it builds
+      # nothing: a new version or a change to the app's TypeScript leaves the sources as they are.
+      - name: Key the runner's cache
+        id: runner
+        run: echo "key=v1-runner-macos26-$(nsh --version | tr -cs 'A-Za-z0-9.' '-')$(rustc --version | cut -d' ' -f2)-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the runner
+        id: runner-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            app/.nsh/rust
+            app/.nsh/target
+          key: ${{ steps.runner.outputs.key }}
+          restore-keys: ${{ steps.runner.outputs.key }}
+
       - name: Check the app
         working-directory: app
         run: nsh check
@@ -77,6 +94,17 @@ jobs:
 
       - name: Package
         run: scripts/package-macos.sh "${{ steps.version.outputs.value }}"
+
+      # Like the Rust cache, only main's is one a release can restore. The key ends in what the
+      # runner was built from, so it is saved again only when that changes.
+      - name: Save the runner
+        if: github.ref == 'refs/heads/main' && steps.runner-cache.outputs.cache-matched-key != format('{0}{1}', steps.runner.outputs.key, hashFiles('app/.nsh/rust/**'))
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            app/.nsh/rust
+            app/.nsh/target
+          key: ${{ steps.runner.outputs.key }}${{ hashFiles('app/.nsh/rust/**') }}
 
       - name: Upload macOS DMG
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'

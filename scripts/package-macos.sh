@@ -22,7 +22,9 @@ metallib="$(sed -n 's/^MLX_METAL_PATH:[A-Z]*=//p' "$mlx_out/build/CMakeCache.txt
 [ -f "$metallib" ] || { echo "mlx.metallib not found: $metallib" >&2; exit 1; }
 
 rm -rf "$out" && mkdir -p "$out"
-(cd "$root/app" && nsh package --target macos --app-version "$version" -o "$out")
+# nsh builds the app's runner with cargo from sources it writes to app/.nsh/rust. Its build
+# stays beside them, apart from relayvsr's, so the two can be kept and restored together.
+(cd "$root/app" && CARGO_TARGET_DIR="$root/app/.nsh/target" nsh package --target macos --app-version "$version" -o "$out")
 
 # The app finds relayvsr here when it is in Applications. Add it before signing: the signature
 # seals everything in the bundle.
