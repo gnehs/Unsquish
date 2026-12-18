@@ -1,7 +1,7 @@
 import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent } from "nsh";
 import { Slider } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Icon, Segmented, Glass, Tip, compact, icons } from "./ui";
+import { Icon, Segmented, Glass, Tip, ToolbarItem, compact, icons } from "./ui";
 
 export type CompareMode = "split" | "swipe" | "onion";
 
@@ -53,7 +53,7 @@ function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; 
  * and pan together), as one image split by a line dragged left and right, or as onion skin.
  * `Stage` is the canvas, `Tools` its controls, for the toolbar.
  */
-export function createCompare(props: { input: () => string; output: () => string; aspect: () => number }) {
+export function createCompare(props: { input: () => string; output: () => string; aspect: () => number; narrow?: () => boolean }) {
   const size = signal({ width: 0, height: 0 });
   // The job behind `props.aspect` changes at every progress event; its aspect does not.
   const aspect = computed(() => props.aspect());
@@ -217,12 +217,11 @@ export function createCompare(props: { input: () => string; output: () => string
 
   const Stage = () => <View class="flex-1 bg-canvas">{mode() === "split" ? <Split /> : mode() === "swipe" ? <Swipe /> : <Onion />}</View>;
 
-  const step = "size-7 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover";
   const Tools = () => (
     <>
       {() => {
         // Narrow, the modes show their glyphs alone and say their names in the tooltips.
-        const narrow = compact();
+        const narrow = props.narrow ? props.narrow() : compact();
         const option = (value: CompareMode, hint: "compare.hint" | "compare.hintSwipe") => ({
           value,
           icon: value,
@@ -240,15 +239,11 @@ export function createCompare(props: { input: () => string; output: () => string
         );
       }}
       <Glass class="px-1">
-        <View role="button" testID="zoom-out" accessibilityLabel={t("compare.zoomOut")} tooltip={<Tip text={t("compare.zoomOut")} />} onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} class={step}>
-          <Icon name="minus" size={15} color="foreground" />
-        </View>
+        <ToolbarItem icon="minus" tooltip={t("compare.zoomOut")} testID="zoom-out" onPress={() => zoomAll(Math.max(1, zoom() / 1.5))} />
         <View role="button" testID="zoom-fit" accessibilityLabel={t("compare.fit")} tooltip={<Tip text={t("compare.fit")} />} onPress={() => zoomAll(1)} class="h-7 w-12 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover">
           <Text class="text-xs font-medium tabular-nums text-foreground">{`${Math.round(zoom() * 100)}%`}</Text>
         </View>
-        <View role="button" testID="zoom-in" accessibilityLabel={t("compare.zoomIn")} tooltip={<Tip text={t("compare.zoomIn")} />} onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} class={step}>
-          <Icon name="plus" size={15} color="foreground" />
-        </View>
+        <ToolbarItem icon="plus" tooltip={t("compare.zoomIn")} testID="zoom-in" onPress={() => zoomAll(Math.min(MAX_ZOOM, zoom() * 1.5))} />
       </Glass>
     </>
   );

@@ -1,11 +1,11 @@
-import { mount, signal, computed, untracked, effect, token, View, Text, Image, Scroll, Video, type JSX } from "nsh";
+import { mount, signal, computed, untracked, effect, token, windowSize, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
 import { createCompare, fileUrl } from "./Compare";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
-import { Icon, Button, ToolbarButton, Segmented, Bar, compact } from "./ui";
+import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar, compact } from "./ui";
 import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
@@ -253,7 +253,11 @@ function Sidebar() {
       </View>
       <View class="flex-row items-center gap-2 px-[18px] pt-1 pb-1.5">
         <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">{t("queue.title")}</Text>
-        {jobs().length ? <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{String(jobs().length)}</Text> : null}
+        {finished() ? (
+          <View role="button" testID="clear-finished" onPress={clearFinished} class="h-5 justify-center rounded-[5px] px-1.5 -mr-1.5 transition-colors duration-100 hover:bg-fill active:bg-fill-hover">
+            <Text class="text-[11px] font-medium text-muted-foreground">{t("queue.clear")}</Text>
+          </View>
+        ) : null}
       </View>
       <Scroll class="flex-1">
         <View class="px-2.5 pb-2 gap-px">
@@ -278,28 +282,21 @@ function Sidebar() {
           <Text class="flex-1 text-[11px] text-destructive">{notice()}</Text>
         </View>
       ) : null)}
-      <View class="pl-[18px] pr-2.5 pb-3 pt-2 flex-row items-center gap-2 min-h-[52px]">
-        {() => {
-          const left = queueRemaining();
-          return left > 0 ? (
-            <View class="flex-1 gap-px">
-              <Text class="text-[11px] text-muted-foreground">{t("queue.finishLabel")}</Text>
-              <View class="flex-row items-baseline gap-1.5">
-                <Text class="text-[13px] font-semibold tabular-nums text-foreground">{t("queue.finishAt", { clock: clock(now() + left * 1000) })}</Text>
-                <Text class="text-[11px] tabular-nums text-muted-foreground">{t("queue.left", { time: duration(left) })}</Text>
-              </View>
-            </View>
-          ) : (
-            <Text class="flex-1 text-[11px] text-muted-foreground">{t("queue.count", { count: String(jobs().length) })}</Text>
-          );
-        }}
-        {finished() ? <Button label={t("queue.clear")} variant="ghost" onPress={clearFinished} /> : null}
+      <View class="h-9 justify-center px-[18px]">
+        <Text class="text-[11px] tabular-nums text-muted-foreground line-clamp-1">
+          {() => {
+            const left = queueRemaining();
+            return left > 0
+              ? `${t("queue.left", { time: duration(left) })} · ${t("live.eta", { clock: clock(now() + left * 1000) })}`
+              : t("queue.count", { count: String(jobs().length) });
+          }}
+        </Text>
       </View>
     </View>
   );
 }
 
-/** The window's toolbar: what is shown, the tools of the view under it, then what new tasks take. */
+/** The window's toolbar: what is shown, the tools of the view under it, then what new tasks take (in Settings alone when the window is narrow). */
 function Toolbar(props: { children?: JSX.Element }) {
   const job = selected;
   return (
@@ -319,15 +316,10 @@ function Toolbar(props: { children?: JSX.Element }) {
         )}
       </View>
       {props.children}
-      <Segmented id="scale" size="toolbar" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} tooltip={t("toolbar.scaleTip")} />
+      {compact() ? null : <Segmented id="scale" size="toolbar" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} tooltip={t("toolbar.scaleTip")} />}
       <ToolbarButton icon="plus" tooltip={t("toolbar.add")} testID="add-videos" onPress={chooseFiles} />
     </View>
   );
-}
-
-/** The strip under the toolbar: the shown task's state on the left, what to do with it on the right. */
-function StatusBar(props: { children: JSX.Element }) {
-  return <View class="h-10 flex-row items-center gap-2 pl-5 pr-3 border-b border-border">{props.children}</View>;
 }
 
 function Empty() {
@@ -383,15 +375,6 @@ function Content() {
   );
 }
 
-function Stat(props: { icon: "gauge" | "clock" | "film"; text: string }) {
-  return (
-    <View class="flex-row items-center gap-1.5">
-      <Icon name={props.icon} size={13} />
-      <Text class="text-[11px] tabular-nums text-muted-foreground">{props.text}</Text>
-    </View>
-  );
-}
-
 /** The latest before/after preview the CLI wrote, or one the user held to look at. */
 function Live() {
   const job = () => selected()!;
@@ -401,31 +384,20 @@ function Live() {
   const compare = createCompare({ input: () => shown()!.input, output: () => shown()!.output, aspect: () => job().info.width / job().info.height });
   return (
     <>
-      <Toolbar>{hasPreview() ? <compare.Tools /> : null}</Toolbar>
-      <StatusBar>
-        {() => {
-          const s = job().state;
-          if (s.kind !== "running") return <Text class="flex-1 text-[11px] text-muted-foreground">{status(job(), now())}</Text>;
-          const left = remaining(job(), now());
-          return (
-            <View class="flex-1 flex-row items-center gap-4">
-              <View class="flex-row items-center gap-2.5">
-                <Text class="text-[13px] font-semibold tabular-nums text-foreground">{`${Math.floor(progress(job(), now()))}%`}</Text>
-                <View class="w-36">
-                  <Bar value={progress(job(), now())} />
-                </View>
-              </View>
-              <Stat icon="film" text={`${s.done} / ${s.total}`} />
-              <Stat icon="gauge" text={fps(s.secondsPerFrame)} />
-              <Stat icon="clock" text={compact() ? t("queue.left", { time: duration(left) }) : `${t("queue.left", { time: duration(left) })} · ${t("live.eta", { clock: clock(now() + left * 1000) })}`} />
-            </View>
-          );
-        }}
-        {shown() ? <Text class="text-[11px] tabular-nums text-muted-foreground">{t("live.frame", { frame: String(shown()!.frame) })}</Text> : null}
-        {job().preview ? (
-          <Button label={held() ? t("live.resume") : t("live.hold")} icon={held() ? "play" : "pause"} onPress={() => held.set(held() ? null : job().preview)} />
-        ) : null}
-      </StatusBar>
+      <Toolbar>
+        {hasPreview() ? <compare.Tools /> : null}
+        {() =>
+          job().preview ? (
+            <ToolbarButton
+              icon={held() ? "play" : "pause"}
+              label={held() ? t("live.frame", { frame: String(held()!.frame) }) : undefined}
+              tooltip={held() ? t("live.resume") : t("live.hold")}
+              testID="hold-frame"
+              onPress={() => held.set(held() ? null : job().preview)}
+            />
+          ) : null
+        }
+      </Toolbar>
       {job().warning && (job().state.kind === "loading" || job().state.kind === "running") ? (
         <View class="flex-row items-center gap-2 bg-warning-soft px-5 py-2 border-b border-border">
           <Icon name="alert" size={14} color="warning" />
@@ -437,13 +409,22 @@ function Live() {
       ) : (
         <View class="flex-1 items-center justify-center gap-4 bg-canvas">
           {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="w-64 h-36 rounded-lg object-cover" style={{ boxShadow: "0 0 0 0.5px #00000026, 0 12px 32px #00000026" }} /> : null}
-          <Text class="text-[13px] text-muted-foreground">
-            {job().state.kind === "queued"
-              ? t("live.queued")
-              : job().state.kind === "loading" || job().state.kind === "running"
-                ? job().info.image ? t("live.image") : t("live.waiting")
-                : t("live.none")}
-          </Text>
+          {() => {
+            const kind = job().state.kind;
+            const stopped = kind === "failed" || kind === "cancelled";
+            return (
+              <>
+                <Text class={`max-w-[440px] text-center text-[13px] leading-5 ${kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+                  {kind === "queued"
+                    ? t("live.queued")
+                    : kind === "loading" || kind === "running"
+                      ? job().info.image ? t("live.image") : t("live.waiting")
+                      : status(job(), now())}
+                </Text>
+                {stopped ? <Button label={t("job.retry")} icon="retry" size="lg" onPress={() => retry(job().id)} /> : null}
+              </>
+            );
+          }}
         </View>
       )}
     </>
@@ -454,29 +435,22 @@ const finishedView = signal<"video" | "compare">("video");
 
 function Finished() {
   const job = untracked(() => selected()!);
-  const s = job.state.kind === "done" ? job.state : null;
   // An image compares with its source at full size; a video with the last preview frame.
   const comparing = () => job.info.image || (finishedView() === "compare" && job.preview !== null);
   const compare = createCompare({
     input: () => (job.info.image ? job.input : job.preview!.input),
     output: () => (job.info.image ? job.output : job.preview!.output),
     aspect: () => job.info.width / job.info.height,
+    // The finished view's own controls share the toolbar, so the modes give up their labels sooner.
+    narrow: () => windowSize().width < 1400,
   });
   return (
     <>
-      <Toolbar>{comparing() ? <compare.Tools /> : null}</Toolbar>
-      <StatusBar>
-        <View class="flex-1 flex-row items-center gap-4">
-          <View class="flex-row items-center gap-1.5">
-            <Icon name="check" size={13} color="success" />
-            <Text class="text-[13px] font-semibold text-foreground">{t("finished.badge")}</Text>
-          </View>
-          {s ? <Stat icon="clock" text={duration(s.elapsed)} /> : null}
-          {s && !job.info.image ? <Stat icon="gauge" text={fps(s.elapsed / Math.max(1, s.frames))} /> : null}
-        </View>
+      <Toolbar>
         {job.preview && !job.info.image ? (
           <Segmented
             id="finished-view"
+            size="toolbar"
             options={[
               { value: "video" as const, label: t("finished.video") },
               { value: "compare" as const, label: t("finished.compare") },
@@ -485,9 +459,12 @@ function Finished() {
             onChange={(v) => finishedView.set(v)}
           />
         ) : null}
-        <Button label={t("finished.reveal")} icon="folder" onPress={() => revealPath(job.output)} />
-        <Button label={t("finished.open")} icon="external" onPress={() => openPath(job.output)} />
-      </StatusBar>
+        {comparing() ? <compare.Tools /> : null}
+        <Glass class="px-1">
+          <ToolbarItem icon="folder" tooltip={t("finished.reveal")} testID="reveal" onPress={() => revealPath(job.output)} />
+          <ToolbarItem icon="external" tooltip={t("finished.open")} testID="open-output" onPress={() => openPath(job.output)} />
+        </Glass>
+      </Toolbar>
       {comparing() ? (
         <compare.Stage />
       ) : (

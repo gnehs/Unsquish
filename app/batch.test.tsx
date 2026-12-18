@@ -18,8 +18,8 @@ test("a batch of two videos at x4 and x2 runs in order with previews and estimat
     () => {
       const texts = app.texts();
       seen.estimate ||= texts.some((t) => /影格 · [\d.]+ fps · 剩 \d+:\d\d/.test(t));
-      seen.preview ||= texts.includes("暫停更新") && texts.includes("RelayVSR");
-      seen.queueEstimate ||= texts.some((t) => t === "全部完成時間");
+      seen.preview ||= app.shows("hold-frame") && texts.includes("RelayVSR");
+      seen.queueEstimate ||= texts.some((t) => /^剩 \d+:\d\d · 約 \d+:\d\d 完成$/.test(t));
       return texts.filter((t) => t.startsWith("完成 ·")).length === 2;
     },
     { timeout: 600_000 },
@@ -28,5 +28,5 @@ test("a batch of two videos at x4 and x2 runs in order with previews and estimat
 
   await app.press("text:first.mp4");
   await app.waitFor("text:first.x4.mp4");
-  expect(app.shows("text:在 Finder 中顯示")).toBe(true);
+  expect(app.shows("reveal")).toBe(true);
 }, 900_000);

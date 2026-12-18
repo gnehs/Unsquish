@@ -57,9 +57,6 @@ empty.choose:
 empty.change:
   en: "Change"
   zh-Hant: "變更"
-finished.badge:
-  en: "Finished"
-  zh-Hant: "已完成"
 finished.video:
   en: "Video"
   zh-Hant: "影片"
@@ -294,12 +291,6 @@ queue.clear:
 queue.count:
   en: "%{count} tasks"
   zh-Hant: "%{count} 個任務"
-queue.finishLabel:
-  en: "Queue finishes"
-  zh-Hant: "全部完成時間"
-queue.finishAt:
-  en: "around %{clock}"
-  zh-Hant: "約 %{clock}"
 queue.left:
   en: "%{time} left"
   zh-Hant: "剩 %{time}"

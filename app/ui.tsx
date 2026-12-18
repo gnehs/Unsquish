@@ -145,6 +145,22 @@ export function ToolbarButton(props: { icon: IconName; label?: string; tooltip: 
   );
 }
 
+/** A glyph that shares a toolbar capsule with others: put several in one `Glass`. */
+export function ToolbarItem(props: { icon: IconName; tooltip: string; testID?: string; onPress: () => void }) {
+  return (
+    <View
+      role="button"
+      testID={props.testID}
+      accessibilityLabel={props.tooltip}
+      tooltip={<Tip text={props.tooltip} />}
+      onPress={props.onPress}
+      class="size-7 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover"
+    >
+      <Icon name={props.icon} size={15} color="foreground" />
+    </View>
+  );
+}
+
 const segments = {
   sm: { track: "rounded-full bg-segment p-[2px]", thumb: "top-[2px] bottom-[2px] bg-segment-thumb shadow-sm", item: "h-5 px-2.5", text: "text-xs" },
   md: { track: "rounded-full bg-segment p-[2px]", thumb: "top-[2px] bottom-[2px] bg-segment-thumb shadow-sm", item: "h-6 px-3", text: "text-[13px]" },
