@@ -1,5 +1,5 @@
-import { signal, computed, platform, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
-import { Select, Tooltip } from "nsh/base";
+import { signal, computed, untracked, platform, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
+import { Select, Tooltip, Dialog } from "nsh/base";
 
 import plus from "./icons/plus.svg";
 import settings from "./icons/settings.svg";
@@ -54,7 +54,7 @@ export function Tip(props: { text: string }) {
   );
 }
 
-type Variant = "primary" | "secondary" | "ghost" | "destructive";
+export type Variant = "primary" | "secondary" | "ghost" | "destructive";
 
 const surfaces: Record<Variant, string> = {
   primary: "bg-primary hover:bg-primary-hover active:bg-primary-active",
@@ -294,5 +294,64 @@ export function Bar(props: { value: number; tone?: "primary" | "success" | "dest
         style={{ height: h, width: `${Math.max(0, Math.min(100, props.value))}%`, transitionProperty: "all", transitionDuration: 400, transitionTimingFunction: "ease-out" }}
       />
     </View>
+  );
+}
+
+/** A question over the main window (`<Prompt />`), where the system's alert opens on whatever display it picks. */
+type Question = {
+  title: string;
+  description?: string;
+  cancel: string;
+  /** The answers, right of `cancel` in this order: `ask` resolves with the chosen one's `id`. */
+  actions: { id: string; label: string; variant?: Variant }[];
+};
+
+const question = signal<(Question & { answer: (id: string | null) => void }) | null>(null);
+
+/** Asks `q` over the main window: resolves with the chosen action's `id`, or `null` when cancelled. */
+export function ask(q: Question): Promise<string | null> {
+  return new Promise((resolve) => question.set({ ...q, answer: resolve }));
+}
+
+function answer(id: string | null) {
+  const q = untracked(question);
+  question.set(null);
+  q?.answer(id);
+}
+
+/** The questions `ask` puts, centered over the window it is in, above any other dialog. */
+export function Prompt() {
+  return (
+    <Dialog
+      testID="prompt"
+      open={question() !== null}
+      animation="fade"
+      role="alertdialog"
+      accessibilityLabel={question()?.title}
+      accessibilityDescription={question()?.description}
+      onOpenChange={(e) => !e.open && answer(null)}
+      backdropClass="bg-[#00000026]"
+      class="flex-1 items-center justify-center"
+    >
+      {() => {
+        const q = question();
+        if (!q) return null;
+        return (
+          <View class="w-[360px] gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-lg">
+            <View class="gap-1">
+              <Text class="text-[15px] font-bold text-popover-foreground">{q.title}</Text>
+              {q.description ? <Text class="text-[13px] leading-5 text-muted-foreground">{q.description}</Text> : null}
+            </View>
+            <View class="flex-row items-center gap-2">
+              <Button label={q.cancel} size="lg" testID="ask-cancel" onPress={() => answer(null)} />
+              <View class="flex-1" />
+              {q.actions.map((action) => (
+                <Button label={action.label} size="lg" variant={action.variant} testID={`ask-${action.id}`} onPress={() => answer(action.id)} />
+              ))}
+            </View>
+          </View>
+        );
+      }}
+    </Dialog>
   );
 }

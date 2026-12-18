@@ -6,7 +6,7 @@ import process from "process";
 import { createCompare, fileUrl } from "./Compare";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
-import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar } from "./ui";
+import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar, Prompt, ask } from "./ui";
 import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
@@ -50,50 +50,15 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-/** The files waiting on the scale they are added at, and the answer to give back. */
-const scaleAsk = signal<{ media: string[]; answer: (scale: Scale | null) => void } | null>(null);
-
-function chooseScale(media: string[]): Promise<Scale | null> {
-  return new Promise((resolve) => scaleAsk.set({ media, answer: resolve }));
-}
-
-function answerScale(scale: Scale | null) {
-  const ask = untracked(scaleAsk);
-  scaleAsk.set(null);
-  ask?.answer(scale);
-}
-
-/** Over the main window, so it shows where the files were added; the last choice is the primary button. */
-function ScaleDialog() {
-  const media = () => scaleAsk()?.media ?? [];
-  return (
-    <Dialog
-      testID="scale-dialog"
-      open={scaleAsk() !== null}
-      animation="fade"
-      role="alertdialog"
-      accessibilityLabel={t("add.scaleTitle")}
-      onOpenChange={(e) => !e.open && answerScale(null)}
-      backdropClass="bg-[#00000026]"
-      class="flex-1 items-center justify-center"
-    >
-      <View class="w-[340px] gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-lg">
-        <View class="gap-1">
-          <Text class="text-[15px] font-bold text-popover-foreground">{t("add.scaleTitle")}</Text>
-          <Text class="text-[13px] text-muted-foreground line-clamp-2">
-            {media().length === 1 ? fileName(media()[0]) : t("add.scaleBodyMany", { count: String(media().length) })}
-          </Text>
-        </View>
-        <View class="flex-row items-center gap-2">
-          <Button label={t("add.cancel")} size="lg" testID="scale-cancel" onPress={() => answerScale(null)} />
-          <View class="flex-1" />
-          {([2, 4] as const).map((scale) => (
-            <Button label={`×${scale}`} size="lg" variant={defaults().scale === scale ? "primary" : "secondary"} testID={`add-x${scale}`} onPress={() => answerScale(scale)} />
-          ))}
-        </View>
-      </View>
-    </Dialog>
-  );
+/** Asks which scale `media` are added at; the last choice is the primary button. */
+async function chooseScale(media: string[]): Promise<Scale | null> {
+  const id = await ask({
+    title: t("add.scaleTitle"),
+    description: media.length === 1 ? fileName(media[0]) : t("add.scaleBodyMany", { count: String(media.length) }),
+    cancel: t("add.cancel"),
+    actions: ([2, 4] as const).map((scale) => ({ id: `x${scale}`, label: `×${scale}`, variant: defaults().scale === scale ? "primary" : "secondary" })),
+  });
+  return id === "x2" ? 2 : id === "x4" ? 4 : null;
 }
 
 async function addPaths(paths: string[]) {
@@ -520,7 +485,18 @@ function Main() {
     >
       <Sidebar />
       <Content />
-      <ScaleDialog />
+      <Dialog
+        testID="settings"
+        open={settingsOpen()}
+        animation="fade"
+        accessibilityLabel={t("settings.title")}
+        onOpenChange={(e) => settingsOpen.set(e.open)}
+        backdropClass="bg-[#00000026]"
+        class="flex-1 items-center justify-center p-6"
+      >
+        <Settings />
+      </Dialog>
+      <Prompt />
     </View>
   );
 }
@@ -584,22 +560,6 @@ function App() {
         restoreBounds
       >
         <Main />
-      </Window>
-      <Window
-        id="settings"
-        title={t("settings.title")}
-        open={settingsOpen()}
-        onOpenChange={(e) => settingsOpen.set(e.open)}
-        defaultSize={{ width: 640, height: 560 }}
-        minSize={{ width: 640, height: 480 }}
-        titleBar={{ style: "hidden", height: 52, controlsOffset: { x: 19, y: 19 } }}
-        backdrop="window"
-        minimizable={false}
-        maximizable={false}
-        closeOnEscape
-        defaultPosition="center"
-      >
-        <Settings />
       </Window>
     </>
   );

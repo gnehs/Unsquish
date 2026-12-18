@@ -8,9 +8,9 @@ const dir = decodeURIComponent(new URL("../inference/out/batch-test", import.met
 test("a batch of two videos at x4 and x2 runs in order with previews and estimates", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800 });
   await app.dropFiles("root", [`file://${dir}/first.mp4`]);
-  await app.press("add-x4");
+  await app.press("ask-x4");
   await app.dropFiles("root", [`file://${dir}/second.mp4`]);
-  await app.press("add-x2");
+  await app.press("ask-x2");
   await app.waitFor("text:first.mp4");
   await app.waitFor("text:second.mp4");
 

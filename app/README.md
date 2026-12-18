@@ -20,7 +20,8 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   views chosen in the toolbar: 分割畫面 (side by side, zoomed together) and 左右拉 (drag the
   divider across one image). A finished task plays its video, or shows its last frame, with buttons in the toolbar to show the result in Finder and to open it. A finished image
   opens in the same views against its source, at full size.
-- **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
+- **Settings** (⌘,), a panel over the main window, as are its questions and the scale asked when
+  adding files. General sets the language (system, 繁體中文 or English) and the appearance
   (auto, light or dark). Output sets the encoder and decoder for new tasks.
   Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,
   and moves it to the Trash. Choices are kept with nsh's `Storage` and applied before the window

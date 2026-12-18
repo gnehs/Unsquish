@@ -282,6 +282,9 @@ queue.count:
 queue.left:
   en: "%{time} left"
   zh-Hant: "剩 %{time}"
+settings.close:
+  en: "Close"
+  zh-Hant: "關閉"
 settings.title:
   en: "Settings"
   zh-Hant: "設定"
