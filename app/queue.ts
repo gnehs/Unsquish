@@ -99,10 +99,6 @@ function update(id: string, change: (job: Job) => Partial<Job>) {
   jobs.update((list) => list.map((job) => (job.id === id ? { ...job, ...change(job) } : job)));
 }
 
-export function setOptions(id: string, options: Partial<Options>) {
-  update(id, (job) => ({ options: { ...job.options, ...options }, output: outputPath(job.input, { ...job.options, ...options }) }));
-}
-
 function megapixels(info: VideoInfo) {
   return (info.width * info.height) / 1e6;
 }

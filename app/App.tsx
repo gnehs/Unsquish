@@ -1,16 +1,17 @@
 import { mount, signal, computed, untracked, effect, token, windowSize, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
+import { AlertDialog } from "nsh/base";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
 import { createCompare, fileUrl } from "./Compare";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
-import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar, compact } from "./ui";
+import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar } from "./ui";
 import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
-  jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, setOptions, isImage, isVideo,
+  jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, isImage, isVideo,
   type Job, type Scale,
 } from "./queue";
 
@@ -49,10 +50,21 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-const scales: { value: Scale; label: string }[] = [
-  { value: 2, label: "×2" },
-  { value: 4, label: "×4" },
-];
+/** Asks which scale `media` are added at: a task keeps it, so it is chosen here and not changed later. The last choice is the default button. */
+async function chooseScale(media: string[]): Promise<Scale | null> {
+  const last = defaults().scale;
+  const result = await AlertDialog.show({
+    title: t("add.scaleTitle"),
+    description: media.length === 1 ? t("add.scaleBody", { name: fileName(media[0]) }) : t("add.scaleBodyMany", { count: String(media.length) }),
+    actions: [
+      { id: "cancel", label: t("add.cancel"), role: "cancel" },
+      ...([2, 4] as const).map((scale) => ({ id: String(scale), label: `×${scale}`, role: scale === last ? ("default" as const) : undefined })),
+    ],
+    closeOnEscape: true,
+  });
+  const scale = Number(result.action);
+  return scale === 2 || scale === 4 ? scale : null;
+}
 
 async function addPaths(paths: string[]) {
   notice.set("");
@@ -63,7 +75,11 @@ async function addPaths(paths: string[]) {
   }
   const media = paths.filter((p) => isVideo(p) || isImage(p));
   if (media.length < paths.length) notice.set(t("notice.skipped", { count: String(paths.length - media.length) }));
-  const failed = await add(media, defaults());
+  if (!media.length) return;
+  const scale = await chooseScale(media);
+  if (!scale) return;
+  setDefaults({ scale });
+  const failed = await add(media, { ...defaults(), scale });
   if (failed.length) notice.set(t("notice.unreadable", { files: failed.map(fileName).join(", ") }));
   if (media.length > failed.length) selectedId.set(null);
 }
@@ -151,15 +167,11 @@ function JobRow(props: { job: () => Job }) {
       <View class="flex-row items-center gap-2.5">
         <Thumbnail job={job} />
         <View class="flex-1 gap-0.5">
-          <View class={`flex-row items-center gap-1.5 ${kind() === "queued" ? "min-h-6" : ""}`}>
+          <View class="flex-row items-center gap-1.5">
             <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
               {fileName(job().input)}
             </Text>
-            {kind() === "queued" && isSelected() ? (
-              <Segmented id={`scale-${job().id}`} options={scales} value={() => job().options.scale} onChange={(scale) => setOptions(job().id, { scale })} />
-            ) : (
-              <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{`×${job().options.scale}`}</Text>
-            )}
+            <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{`×${job().options.scale}`}</Text>
           </View>
           <Text class={`text-[11px] tabular-nums line-clamp-1 ${kind() === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
             {status(job(), now())}
@@ -296,7 +308,7 @@ function Sidebar() {
   );
 }
 
-/** The window's toolbar: what is shown, the tools of the view under it, then what new tasks take (in Settings alone when the window is narrow). */
+/** The window's toolbar: what is shown, the tools of the view under it, then adding files. */
 function Toolbar(props: { children?: JSX.Element }) {
   const job = selected;
   return (
@@ -316,7 +328,6 @@ function Toolbar(props: { children?: JSX.Element }) {
         )}
       </View>
       {props.children}
-      {compact() ? null : <Segmented id="scale" size="toolbar" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} tooltip={t("toolbar.scaleTip")} />}
       <ToolbarButton icon="plus" tooltip={t("toolbar.add")} testID="add-videos" onPress={chooseFiles} />
     </View>
   );
@@ -349,7 +360,7 @@ function DropZone() {
         </View>
         <Button label={t("empty.choose")} variant="primary" size="lg" onPress={chooseFiles} />
         <View class="flex-row items-center gap-2">
-          <Text class="text-[11px] text-muted-foreground">{`×${defaults().scale} · ${encoder()}`}</Text>
+          <Text class="text-[11px] text-muted-foreground">{encoder()}</Text>
           <Text class="text-[11px] text-primary" onPress={() => settingsOpen.set(true)}>{t("empty.change")}</Text>
         </View>
       </View>

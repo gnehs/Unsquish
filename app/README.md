@@ -4,7 +4,8 @@ A Mac app for upscaling videos and images with RelayVSR, built with [nsh](https:
 queues them and runs them one at a time through the `relayvsr` command in `crates/relayvsr`.
 
 - **Batch queue.** Drop videos or images on the window or choose them with the + button in the
-  toolbar. New tasks take the scale set beside it; a queued task can still switch between x2 and x4. Each result is
+  toolbar. Adding them asks whether to upscale x2 or x4, with the last choice as the default; a
+  task keeps that scale once it is queued. Each result is
   written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`. An image becomes
   `<name>.x4.jpg` if it was a JPEG and `<name>.x4.png` otherwise (keeping transparency), with the
   source's extension added to the name when two inputs would write the same file. Rows show a
@@ -20,7 +21,7 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   divider across one image). A finished task plays its video, or shows its last frame, with buttons in the toolbar to show the result in Finder and to open it. A finished image
   opens in the same views against its source, at full size.
 - **Settings** (⌘,). General sets the language (system, 繁體中文 or English) and the appearance
-  (auto, light or dark). Output sets the default scale, encoder and decoder for new tasks.
+  (auto, light or dark). Output sets the encoder and decoder for new tasks.
   Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,
   and moves it to the Trash. Choices are kept with nsh's `Storage` and applied before the window
   opens.
@@ -30,7 +31,7 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   - RelayVSR x2 ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) runs x2
     tasks. They never fall back to the x4 model.
 
-  While the model for the default scale, or for a queued task, is missing, the sidebar offers to
+  While the model for the last chosen scale, or for a queued task, is missing, the sidebar offers to
   download it; Settings can download either.
 
   Nothing downloads until the user presses the button. A download checks free space first, can

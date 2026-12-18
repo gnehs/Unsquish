@@ -6,7 +6,7 @@ import fs from "fs/promises";
 import { Icon, Button, Segmented, Dropdown, Group, Row, Bar, type IconName } from "./ui";
 import { language, appearance, defaults, setLanguage, setAppearance, setDefaults, type Appearance, type Language } from "./preferences";
 import { models, weightsDir, freeBytes, type Model } from "./weights";
-import type { Encoder, Decoder, Scale } from "./queue";
+import type { Encoder, Decoder } from "./queue";
 
 type Tab = "general" | "output" | "models";
 const tab = signal<Tab>("general");
@@ -98,16 +98,9 @@ function Output() {
     { value: "videotoolbox", title: t("decoder.videotoolbox") },
     { value: "software", title: t("decoder.software") },
   ];
-  const scales: { value: Scale; label: string }[] = [
-    { value: 2, label: "×2" },
-    { value: 4, label: "×4" },
-  ];
   return (
     <>
       <Group title={t("settings.newTasks")} footer={t("settings.outputFooter")}>
-        <Row label={t("settings.scale")} detail={t("settings.scaleDetail")}>
-          <Segmented id="settings-scale" options={scales} value={() => defaults().scale} onChange={(scale) => setDefaults({ scale })} />
-        </Row>
         <Row label={t("settings.encoder")} detail={t("settings.encoderDetail")}>
           <Dropdown id="encoder" items={encoders} value={() => defaults().encoder} onChange={(encoder) => setDefaults({ encoder })} />
         </Row>
