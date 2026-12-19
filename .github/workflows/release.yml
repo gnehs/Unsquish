@@ -40,6 +40,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # Checked before the build, so a tag pushed without its notes fails in seconds.
+      - name: Find the release notes
+        if: github.ref_type == 'tag'
+        run: |
+          test -s "docs/releases/$GITHUB_REF_NAME.md" || {
+            echo "::error::docs/releases/$GITHUB_REF_NAME.md is missing; write it and tag again."
+            exit 1
+          }
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -146,11 +155,35 @@ jobs:
       IS_PRERELEASE: ${{ contains(github.ref_name, '-') }}
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: docs/releases
+
       - name: Download macOS DMG
         uses: actions/download-artifact@v8
         with:
           name: unsquish-macos-arm64-dmg
           path: release-assets
+
+      - name: Write the release notes
+        env:
+          INSTALL: "${{ env.IS_PRERELEASE == 'true' && '> This is a pre-release for testing. Homebrew stays on the latest stable version.' || '- Homebrew: `brew install --cask gnehs/tap/unsquish`' }}"
+          DMG_URL: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Unsquish_${{ github.ref_name }}.dmg
+        run: |
+          {
+            cat "docs/releases/$GITHUB_REF_NAME.md"
+            echo
+            cat <<EOF
+          ### Download
+          $INSTALL
+          - [macOS (Apple silicon)]($DMG_URL): drag Unsquish into Applications.
+
+          It needs an Apple silicon Mac and ffmpeg (\`brew install ffmpeg\`; the Homebrew cask installs it). The app downloads the model the first time it runs. It is fastest on an M5 or later, whose neural accelerators it uses.
+
+          The app is not notarized. If macOS will not open the downloaded copy, run \`xattr -dr com.apple.quarantine /Applications/Unsquish.app\` once.
+          EOF
+          } > "$RUNNER_TEMP/notes.md"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -160,15 +193,9 @@ jobs:
           fail_on_unmatched_files: true
           prerelease: ${{ env.IS_PRERELEASE == 'true' }}
           make_latest: ${{ env.IS_PRERELEASE == 'true' && 'false' || 'true' }}
+          # Appends the Full Changelog link to the notes.
           generate_release_notes: true
-          body: |
-            ### Download
-            ${{ env.IS_PRERELEASE == 'true' && '> This is a pre-release for testing. Homebrew stays on the latest stable version.' || '- Homebrew: `brew install --cask gnehs/tap/unsquish`' }}
-            - [macOS (Apple silicon)](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Unsquish_${{ github.ref_name }}.dmg): drag Unsquish into Applications.
-
-            It needs an Apple silicon Mac and ffmpeg (`brew install ffmpeg`; the Homebrew cask installs it). The app downloads the model the first time it runs. It is fastest on an M5 or later, whose neural accelerators it uses.
-
-            The app is not notarized. If macOS will not open the downloaded copy, run `xattr -dr com.apple.quarantine /Applications/Unsquish.app` once.
+          body_path: ${{ runner.temp }}/notes.md
 
       - name: Trigger Homebrew tap update
         if: env.IS_PRERELEASE != 'true'

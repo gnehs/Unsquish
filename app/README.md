@@ -93,7 +93,9 @@ scripts/package-macos.sh 0.1.0
 ```
 
 Pushing a tag such as `0.1.0` runs `.github/workflows/release.yml`: it packages the app on a
-macOS 26 runner and publishes the disk image as a GitHub release. A tag with a `-`, such as
+macOS 26 runner and publishes the disk image as a GitHub release, its notes taken from
+`docs/releases/<version>.md`; a tag without that file fails before building, and
+[AGENTS.md](../AGENTS.md) says how to write it. A tag with a `-`, such as
 `0.2.0-beta.1`, publishes a pre-release. A stable release then runs the `update-casks.yml`
 workflow of `gnehs/homebrew-tap`, which moves the `unsquish` cask to it
 (`brew install --cask gnehs/tap/unsquish`); that needs a `HOMEBREW_TAP_TOKEN` secret allowed to
