@@ -82,10 +82,11 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
 | `--upscale-every-frame` | Run the models on every frame of a still shot, rather than repeating one upscaled frame. |
 | `--upscale-black-bars` | Run the models on black bars around the picture, rather than filling them in around the upscaled picture. |
+| `--tiles COLSxROWS` | Upscale an image in this many tiles, such as `2x2`, rather than in as few as fit this Mac's memory. `1x1` runs it whole. |
 | `--seed N` | Wan noise seed. Default 42. |
 | `--start-frame N`, `--max-frames N` | Upscale part of the input. |
 | `--weights DIR` | Folder with the 4x model's `wan.safetensors` and `flash.safetensors` and the 2x model's `wan_x2.safetensors` and `flash_x2.safetensors`; only the files for the scale asked for need to be there. Default `inference/weights`. |
-| `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `preview`, `done`, `warning` (an image that needs most of the Mac's memory), or `error` before a non-zero exit. |
+| `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `tile` (an image's tiles done, `done` of `total`), `preview`, `done`, `warning` (an image that needs most of the Mac's memory), or `error` before a non-zero exit. |
 | `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
 
 The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 10 to 11 s against 47 s for the 4x model (two alternating runs each, alone on the GPU, with int8 Wan), and peaks at 9.6 GiB against 18.9 GiB. It is not closer to the source than the 4x model with a Lanczos downscale: with the demo downscaled to 480x270 and upscaled back, it is 32.6 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967), the latter measured with bf16 Wan.
@@ -106,7 +107,7 @@ cargo run -p relayvsr --release --bin relayvsr -- photo.jpg photo.x4.png
 
 An input ending in `.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`, `.webp`, `.avif`, `.bmp`, `.tif` or `.tiff` is read as an image, turned upright by its EXIF orientation. It runs as a one-frame stream: Wan draws its keyframe and Flash decodes the frame with that keyframe at both ends of the window. The output's extension picks the format. A PNG keeps the source's transparency, its alpha channel upscaled with Lanczos. `--scale`, `--seed`, `--weights` and `--progress` work as for a video.
 
-Memory grows with the image's size rather than staying flat as a video's does:
+Memory grows with the image's size rather than staying flat as a video's does, when the image runs whole:
 
 | Input | 2x model | 4x model |
 |---|---|---|
@@ -117,7 +118,11 @@ Memory grows with the image's size rather than staying flat as a video's does:
 
 Memory is the process's peak footprint, with Wan's projections in int8.
 
-Past the Mac's memory an image still finishes, slower, as macOS moves other programs into swap: 3840x2160 at 4x needs about 105% of 64 GB and runs 1.6 times as long as the smaller sizes predict. Before loading the models, the command estimates MLX's GPU peak, which keeps tracking the image's size after the process's footprint flattens (at about 48 GiB MLX starts to release its buffer cache). It estimates 6.0 + 2.0 GiB per megapixel on the 2x model and 7.2 + 7.2 GiB on the 4x. Over 80% of the Mac's memory, `--progress json` sends a `warning` event with `"code": "memory_tight"`, `needed_gb` and `installed_gb`, and the run goes on. Over 120%, beyond what has been run, it refuses the image with an `error` event carrying `"code": "image_too_large"`, `needed_gb`, `installed_gb` and `fits_megapixels`.
+So an image too large for the Mac's memory is upscaled in tiles, one after another. Before loading the models, the command estimates MLX's GPU peak for a size, which keeps tracking it after the process's footprint flattens (at about 48 GiB MLX starts to release its buffer cache): 6.0 + 2.0 GiB per megapixel on the 2x model and 7.2 + 7.2 GiB on the 4x. It picks the grid with the fewest tiles, up to 8x8, whose largest tile needs no more than 80% of the Mac's memory. Cut lines fall on multiples of 16 pixels, so every tile samples the image on the grid the whole image would. Each tile reaches 64 pixels past its cut, of which the 48 farthest out are context its neighbour has better and are dropped; the 16 pixels each side of the cut fade linearly from one tile into the other. Every tile cuts its Wan noise out of one draw for the whole image, so neighbours start from the same noise where they meet.
+
+On a 64 GB M5 Pro the 3840x2160 image at 4x runs in 2x1 tiles: 99 s, with MLX's GPU peak at 39.8 GiB against 67.0 GiB whole, and the process's footprint at 51 GiB without swap. A 960x540 frame of the demo cut in 2x2 tiles comes out 37.8 dB PSNR from its whole upscale (34.7 dB within 128 output pixels of a cut), closer than another seed puts it (31.3 dB). Detail does not dip at a cut: the mean absolute Laplacian, a measure of fine detail, goes from the left tiles' level (0.83 of the whole upscale's) to the right tiles' (1.00) without falling below either; another seed moves it between 0.98 and 1.31. Shared noise is what keeps the tiles together: with each tile drawing its own, the same tiles came out 31.8 dB from the whole upscale, no closer than another seed.
+
+With no grid fitting under 80%, the command takes the one with the smallest tiles. When that tile still needs more than 80% of the Mac's memory, `--progress json` sends a `warning` event with `"code": "memory_tight"`, `needed_gb` and `installed_gb`, and the run goes on. Over 120%, beyond what has been run, it refuses the image with an `error` event carrying `"code": "image_too_large"`, `needed_gb`, `installed_gb` and `fits_megapixels`, an estimate from the largest tile that fits times 64 tiles.
 
 ## Build
 

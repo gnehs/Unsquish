@@ -12,6 +12,7 @@ pub mod kernels;
 pub mod letterbox;
 pub mod nn;
 pub mod pipeline;
+pub mod tile;
 pub mod video;
 pub mod wan;
 

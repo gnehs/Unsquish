@@ -23,13 +23,14 @@ use relayvsr::flash::model::FlashModel;
 use relayvsr::int8::neural_accelerators;
 use relayvsr::letterbox::{Composed, Crop};
 use relayvsr::pipeline::{Upscaled, Upscaler};
+use relayvsr::tile::{self, Grid};
 use relayvsr::video::{is_image, probe, read_image, sample_frames, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
 const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
-[--upscale-every-frame] [--upscale-black-bars] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
+[--upscale-every-frame] [--upscale-black-bars] [--tiles COLSxROWS] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
 /// Longest side of preview images, in pixels: enough for a viewer to zoom into 4K output.
 const PREVIEW_SIZE: usize = 3840;
@@ -51,6 +52,8 @@ struct Args {
     every_frame: bool,
     /// Run the models on black bars around the picture rather than filling them in.
     black_bars: bool,
+    /// Split an image into this many columns and rows of tiles, rather than as few as fit.
+    tiles: Option<(usize, usize)>,
     json: bool,
     preview_dir: Option<PathBuf>,
     preview_interval: f64,
@@ -70,6 +73,7 @@ fn parse_args() -> Result<Args, String> {
         decoder: Decoder::Software,
         every_frame: false,
         black_bars: false,
+        tiles: None,
         json: false,
         preview_dir: None,
         preview_interval: 2.0,
@@ -91,6 +95,11 @@ fn parse_args() -> Result<Args, String> {
             "--decoder" => args.decoder = value("--decoder")?.parse()?,
             "--upscale-every-frame" => args.every_frame = true,
             "--upscale-black-bars" => args.black_bars = true,
+            "--tiles" => {
+                let v = value("--tiles")?;
+                let parsed = v.split_once('x').and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?)));
+                args.tiles = Some(parsed.ok_or(format!("--tiles takes COLSxROWS, such as 2x2, not {v}"))?);
+            }
             "--progress" => {
                 args.json = match value("--progress")?.as_str() {
                     "json" => true,
@@ -258,26 +267,49 @@ struct MemoryTight {
     installed_gb: f64,
 }
 
-/// Refuse an image that would need more than `MEMORY_LIMIT` of this Mac's memory, saying how
-/// large an image fits, and flag one past `MEMORY_TIGHT`.
-fn check_image_memory(scale: usize, width: usize, height: usize) -> Result<Option<MemoryTight>, ImageTooLarge> {
-    let installed = Command::new("sysctl")
+fn installed_gib() -> Option<f64> {
+    Command::new("sysctl")
         .args(["-n", "hw.memsize"])
         .output()
         .ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok())
-        .map(|bytes| bytes / (1u64 << 30) as f64);
-    let Some(installed) = installed else { return Ok(None) };
-    let needed = image_peak_gib(scale, width, height);
+        .map(|bytes| bytes / (1u64 << 30) as f64)
+}
+
+/// The tiles to upscale a `width` by `height` image in: `forced` if given, else the fewest
+/// whose largest needs no more than `MEMORY_TIGHT` of this Mac's memory, else the smallest
+/// tiles there are. Refuse the image when its largest tile would still need more than
+/// `MEMORY_LIMIT`, saying how large an image fits, and flag one past `MEMORY_TIGHT`.
+fn plan_tiles(
+    scale: usize,
+    width: usize,
+    height: usize,
+    forced: Option<(usize, usize)>,
+) -> Result<(Grid, Option<MemoryTight>), Box<dyn std::error::Error>> {
+    let installed = installed_gib();
+    let grid = match (forced, installed) {
+        (Some((cols, rows)), _) => Grid::new(width, height, cols, rows)
+            .ok_or(format!("a {width}x{height} image cannot be cut in {cols}x{rows} tiles: they would be too narrow"))?,
+        (None, Some(installed)) => {
+            Grid::smallest(width, height, |w, h| image_peak_gib(scale, w, h) <= MEMORY_TIGHT * installed)
+                .unwrap_or_else(|| Grid::finest(width, height))
+        }
+        (None, None) => Grid::whole(width, height),
+    };
+    let Some(installed) = installed else { return Ok((grid, None)) };
+    let (w, h) = grid.largest();
+    let needed = image_peak_gib(scale, w, h);
     if needed <= MEMORY_TIGHT * installed {
-        return Ok(None);
+        return Ok((grid, None));
     }
     if needed <= MEMORY_LIMIT * installed {
-        return Ok(Some(MemoryTight { needed_gb: needed, installed_gb: installed }));
+        return Ok((grid, Some(MemoryTight { needed_gb: needed, installed_gb: installed })));
     }
+    // An estimate: the megapixels one tile fits, times the most tiles an image is cut in.
     let base = image_peak_gib(scale, 0, 0);
-    let fits = (MEMORY_LIMIT * installed - base) / (image_peak_gib(scale, 1000, 1000) - base);
-    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, scale, size: (width, height) })
+    let per_tile = (MEMORY_LIMIT * installed - base) / (image_peak_gib(scale, 1000, 1000) - base);
+    let fits = (per_tile * (tile::MAX_SIDE * tile::MAX_SIDE) as f64).max(0.0);
+    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, scale, size: (width, height) }.into())
 }
 
 /// Frames sampled across a video to find its black bars.
@@ -324,14 +356,19 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     if let Some(missing) = [&wan_path, &flash_path].into_iter().find(|path| !path.exists()) {
         return Err(format!("the {scale}x model is not installed: {} is missing", missing.display()).into());
     }
-    if image.is_some() {
-        if let Some(MemoryTight { needed_gb, installed_gb }) = check_image_memory(scale, info.width, info.height)? {
-            reporter.event(
-                json!({"event": "warning", "code": "memory_tight", "needed_gb": needed_gb.round(), "installed_gb": installed_gb.round()}),
-                || format!("this image needs about {needed_gb:.0} GB of this Mac's {installed_gb:.0} GB: it will run slower and push other programs into swap"),
-            );
+    let grid = match &image {
+        Some(_) => {
+            let (grid, tight) = plan_tiles(scale, info.width, info.height, args.tiles)?;
+            if let Some(MemoryTight { needed_gb, installed_gb }) = tight {
+                reporter.event(
+                    json!({"event": "warning", "code": "memory_tight", "needed_gb": needed_gb.round(), "installed_gb": installed_gb.round()}),
+                    || format!("this image needs about {needed_gb:.0} GB of this Mac's {installed_gb:.0} GB: it will run slower and push other programs into swap"),
+                );
+            }
+            Some(grid)
         }
-    }
+        None => None,
+    };
     let crop = match (&image, total) {
         (None, Some(frames)) if !args.black_bars => {
             Crop::detect(&sample_frames(&args.input, &info, args.start_frame, frames, BAR_SAMPLES)?, info.width, info.height)
@@ -350,6 +387,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             "output": args.output,
             "image": image.is_some(),
             "picture": (!crop.is_whole()).then(|| json!({"x": crop.x, "y": crop.y, "width": crop.width, "height": crop.height})),
+            "tiles": grid.map(|g| json!({"cols": g.cols, "rows": g.rows})),
         }),
         || {
             let picture = if crop.is_whole() {
@@ -357,12 +395,15 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             } else {
                 format!(", picture {}x{} at ({}, {}) inside black bars", crop.width, crop.height, crop.x, crop.y)
             };
-            format!("{}x{} at {} fps, {} frames{picture}", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string()))
+            let tiles = match grid {
+                Some(g) if g.count() > 1 => format!(", in {}x{} tiles", g.cols, g.rows),
+                _ => String::new(),
+            };
+            format!("{}x{} at {} fps, {} frames{picture}{tiles}", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string()))
         },
     );
     let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
     let flash = FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?;
-    let upscaler = Upscaler::new(&wan, &flash, crop.height, crop.width, args.seed)?.reuse_still(!args.every_frame);
 
     let size = (scale * info.width, scale * info.height);
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
@@ -403,7 +444,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     // The models see the picture inside the bars; each whole frame waits here until its
     // upscaled picture comes back, in the same order.
     let (whole_frames, uncut) = std::sync::mpsc::channel();
-    let frames = frames.map(move |frame: relayvsr::error::Result<Vec<u8>>| {
+    let mut frames = frames.map(move |frame: relayvsr::error::Result<Vec<u8>>| {
         let frame = frame?;
         let picture = crop.cut(&frame);
         let _ = whole_frames.send(frame);
@@ -416,7 +457,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     // a still shot, and the time spent writing them, stay out of the rate.
     let mut upscale_seconds: Vec<f64> = vec![];
     let mut last_emitted = 0.0;
-    upscaler.run(frames, |Upscaled { index, rgb: picture, repeated }| {
+    let mut emit = |Upscaled { index, rgb: picture, repeated }| -> relayvsr::error::Result<()> {
         done += 1;
         let input = uncut.recv().expect("every frame the models upscale was read");
         let Composed { rgb: output, bars_lit } = crop.compose(&input, picture, scale);
@@ -444,7 +485,22 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             || format!("frame {index}: {per_frame:.2} s per frame, {} s left", eta.map_or("?".into(), |e| format!("{e:.0}"))),
         );
         Ok(())
-    })?;
+    };
+    match grid {
+        Some(grid) => {
+            let picture = frames.next().expect("an image is one frame")?;
+            let rgb = tile::upscale(&wan, &flash, grid, args.seed, &picture, |done| {
+                let total = grid.count();
+                if total > 1 {
+                    reporter.event(json!({"event": "tile", "done": done, "total": total}), || format!("tile {done} of {total}"));
+                }
+            })?;
+            emit(Upscaled { index: 0, rgb, repeated: false })?;
+        }
+        None => {
+            Upscaler::new(&wan, &flash, crop.height, crop.width, args.seed)?.reuse_still(!args.every_frame).run(frames, emit)?;
+        }
+    }
     writer.finish()?;
     let elapsed = started.elapsed().as_secs_f64();
     let peak = mlx_rs::memory::peak_memory()? as f64 / (1u64 << 30) as f64;

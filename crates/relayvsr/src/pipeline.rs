@@ -44,6 +44,16 @@ pub struct Upscaler<'a> {
     height: usize,
     width: usize,
     reuse_still: bool,
+    noise_window: Option<NoiseWindow>,
+}
+
+/// Where these frames sit in a larger image whose keyframe noise they share.
+#[derive(Clone, Copy)]
+struct NoiseWindow {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
 }
 
 /// One input frame as given, and normalized to [-1, 1] and padded: `[1, H', W', 3]`.
@@ -121,13 +131,20 @@ impl<'a> Upscaler<'a> {
         if wan.config().upscale_factor() as usize != flash.scale() {
             return Err(Error::Checkpoint("the Wan and Flash checkpoints are for different scales".into()));
         }
-        Ok(Self { wan, flash, window_size: 16, seed, height, width, reuse_still: true })
+        Ok(Self { wan, flash, window_size: 16, seed, height, width, reuse_still: true, noise_window: None })
     }
 
     /// Whether a still shot repeats its upscaled frame instead of running the models on every
     /// frame of it. On by default.
     pub fn reuse_still(self, reuse_still: bool) -> Self {
         Self { reuse_still, ..self }
+    }
+
+    /// Draw each keyframe's noise as the part at (`x`, `y`) of the noise for a `width` by
+    /// `height` image, so tiles of that image draw the same noise where they overlap. `x` and
+    /// `y` must be multiples of the padding stride, 16 serves both scales.
+    pub fn noise_window(self, x: usize, y: usize, width: usize, height: usize) -> Self {
+        Self { noise_window: Some(NoiseWindow { x, y, width, height }), ..self }
     }
 
     /// Output size over input size: 2 or 4, set by the checkpoints.
@@ -162,7 +179,15 @@ impl<'a> Upscaler<'a> {
         let (h, w) = (frame.pixels.shape()[1] / stride, frame.pixels.shape()[2] / stride);
         let channels = self.wan.config().in_channels;
         let key = random::key(keyframe_seed(self.seed, frame.index))?;
-        let noise = random::normal::<f32>(&[1, h, w, channels], None, None, &key)?;
+        let noise = match self.noise_window {
+            None => random::normal::<f32>(&[1, h, w, channels], None, None, &key)?,
+            Some(NoiseWindow { x, y, width, height }) => {
+                let tokens = |n: usize| (n.next_multiple_of(self.pad_stride()) / stride as usize) as i32;
+                let (x, y) = ((x / stride as usize) as i32, (y / stride as usize) as i32);
+                let whole = random::normal::<f32>(&[1, tokens(height), tokens(width), channels], None, None, &key)?;
+                whole.index((.., y..y + h, x..x + w))
+            }
+        };
         let flow = self.wan.forward(wan, &noise, &lq)?;
         let latent = euler_step(&noise, &flow, SIGMAS.0, SIGMAS.1)?.as_dtype(self.flash.dtype())?;
         Ok(Keyframe { prepared: self.flash.prepare_condition(&latent)? })
