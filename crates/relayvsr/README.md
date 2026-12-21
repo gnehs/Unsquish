@@ -82,6 +82,7 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
 | `--upscale-every-frame` | Run the models on every frame of a still shot, rather than repeating one upscaled frame. |
 | `--upscale-black-bars` | Run the models on black bars around the picture, rather than filling them in around the upscaled picture. |
+| `--max-height N` | Shrink a taller input, video or image, to N rows with Lanczos before upscaling it, keeping its aspect ratio with an even width: a 1920x1080 video with `--max-height 720 --scale 2` comes out 2560x1440. Black bars are found, and the memory an image needs is estimated, at the shrunk size. |
 | `--tiles COLSxROWS` | Upscale an image in this many tiles, such as `2x2`, rather than in as few as fit this Mac's memory. `1x1` runs it whole. |
 | `--seed N` | Wan noise seed. Default 42. |
 | `--start-frame N`, `--max-frames N` | Upscale part of the input. |

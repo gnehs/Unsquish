@@ -30,7 +30,7 @@ use serde_json::json;
 
 const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
-[--upscale-every-frame] [--upscale-black-bars] [--tiles COLSxROWS] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
+[--upscale-every-frame] [--upscale-black-bars] [--tiles COLSxROWS] [--max-height N] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
 /// Longest side of preview images, in pixels: enough for a viewer to zoom into 4K output.
 const PREVIEW_SIZE: usize = 3840;
@@ -54,6 +54,8 @@ struct Args {
     black_bars: bool,
     /// Split an image into this many columns and rows of tiles, rather than as few as fit.
     tiles: Option<(usize, usize)>,
+    /// Shrink a taller input to this many rows before upscaling it.
+    max_height: Option<usize>,
     json: bool,
     preview_dir: Option<PathBuf>,
     preview_interval: f64,
@@ -74,6 +76,7 @@ fn parse_args() -> Result<Args, String> {
         every_frame: false,
         black_bars: false,
         tiles: None,
+        max_height: None,
         json: false,
         preview_dir: None,
         preview_interval: 2.0,
@@ -95,6 +98,10 @@ fn parse_args() -> Result<Args, String> {
             "--decoder" => args.decoder = value("--decoder")?.parse()?,
             "--upscale-every-frame" => args.every_frame = true,
             "--upscale-black-bars" => args.black_bars = true,
+            "--max-height" => match number(value("--max-height")?)? {
+                0 => return Err("--max-height must be above 0".into()),
+                rows => args.max_height = Some(rows as usize),
+            },
             "--tiles" => {
                 let v = value("--tiles")?;
                 let parsed = v.split_once('x').and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?)));
@@ -338,10 +345,19 @@ impl Output {
 }
 
 fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::Error>> {
-    let image = if is_image(&args.input) { Some(read_image(&args.input)?) } else { None };
+    let max_height = args.max_height.unwrap_or(usize::MAX);
+    let image = if is_image(&args.input) { Some(read_image(&args.input)?.fit_height(max_height)?) } else { None };
     let info = match &image {
-        Some(image) => VideoInfo { width: image.width, height: image.height, frame_rate: "1".into(), fps: 1.0, frames: Some(1), audio_codec: None },
-        None => probe(&args.input)?,
+        Some(image) => VideoInfo {
+            width: image.width,
+            height: image.height,
+            frame_rate: "1".into(),
+            fps: 1.0,
+            frames: Some(1),
+            audio_codec: None,
+            source_size: (image.width, image.height),
+        },
+        None => probe(&args.input)?.fit_height(max_height),
     };
     let available = info.frames.map(|n| n.saturating_sub(args.start_frame));
     let total = match (available, args.max_frames) {

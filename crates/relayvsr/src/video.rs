@@ -25,6 +25,34 @@ pub struct VideoInfo {
     /// From the container, or estimated from the duration; `None` when neither is known.
     pub frames: Option<usize>,
     pub audio_codec: Option<String>,
+    /// The size the file holds; frames decode at `width` by `height`, shrunk when it differs.
+    pub source_size: (usize, usize),
+}
+
+/// `size` shrunk to `max_height` rows, keeping its aspect ratio with an even width, when it is
+/// taller; otherwise `size` itself.
+pub fn fit_height((width, height): (usize, usize), max_height: usize) -> (usize, usize) {
+    if height <= max_height {
+        return (width, height);
+    }
+    let fitted = (width as f64 * max_height as f64 / height as f64 / 2.0).round() as usize * 2;
+    (fitted.max(2), max_height)
+}
+
+impl VideoInfo {
+    /// Decode frames no taller than `max_height`, shrunk with Lanczos.
+    pub fn fit_height(self, max_height: usize) -> Self {
+        let (width, height) = fit_height(self.source_size, max_height);
+        Self { width, height, ..self }
+    }
+
+    /// The ffmpeg filter that shrinks a decoded frame to `width` by `height`, if it needs one.
+    fn scale_filter(&self) -> Vec<String> {
+        if (self.width, self.height) == self.source_size {
+            return vec![];
+        }
+        vec!["-vf".into(), format!("scale={}:{}:flags=lanczos", self.width, self.height)]
+    }
 }
 
 fn probe_entries(path: &Path, stream: &str, entries: &str) -> Result<Vec<String>> {
@@ -60,9 +88,11 @@ pub fn probe(path: &Path) -> Result<VideoInfo> {
         let duration: f64 = probe_entries(path, "", "format=duration").ok()?.first()?.parse().ok()?;
         Some((duration * fps).round() as usize)
     };
+    let (width, height) = (parse(width)?, parse(height)?);
     Ok(VideoInfo {
-        width: parse(width)?,
-        height: parse(height)?,
+        width,
+        height,
+        source_size: (width, height),
         frame_rate: frame_rate.clone(),
         fps,
         frames: counted.filter(|&n| n > 0).or_else(estimated),
@@ -88,6 +118,7 @@ impl FrameReader {
             .args(hwaccel)
             .arg("-i")
             .arg(path)
+            .args(info.scale_filter())
             .args(["-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -143,6 +174,7 @@ pub fn sample_frames(path: &Path, info: &VideoInfo, start: usize, frames: usize,
         let output = Command::new("ffmpeg")
             .args(["-v", "error", "-noautorotate", "-ss", &format!("{:.3}", frame / info.fps), "-i"])
             .arg(path)
+            .args(info.scale_filter())
             .args(["-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
             .stdin(Stdio::null())
             .output()
@@ -338,6 +370,37 @@ pub struct Image {
     pub alpha: bool,
 }
 
+impl Image {
+    /// The image shrunk with Lanczos to no more than `max_height` rows, as
+    /// [`VideoInfo::fit_height`] shrinks a video's frames.
+    pub fn fit_height(self, max_height: usize) -> Result<Self> {
+        let (width, height) = fit_height((self.width, self.height), max_height);
+        if (width, height) == (self.width, self.height) {
+            return Ok(self);
+        }
+        let Self { width: source_width, height: source_height, rgb, alpha } = self;
+        let output = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{source_width}x{source_height}"), "-i", "-"])
+            .args(["-vf", &format!("scale={width}:{height}:flags=lanczos"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                let mut stdin = child.stdin.take().unwrap();
+                let writer = std::thread::spawn(move || stdin.write_all(&rgb));
+                let output = child.wait_with_output()?;
+                writer.join().expect("the writer does not panic")?;
+                Ok(output)
+            })
+            .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
+        if !output.status.success() || output.stdout.len() != width * height * 3 {
+            return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+        }
+        Ok(Self { width, height, rgb: output.stdout, alpha })
+    }
+}
+
 /// Decode the first frame of `path` through ffmpeg as a PPM, whose header gives the size
 /// after rotation (ffprobe reports it before).
 pub fn read_image(path: &Path) -> Result<Image> {
@@ -442,5 +505,18 @@ impl ImageWriter {
             return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
         }
         Ok(std::fs::rename(&partial, &self.output)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_height;
+
+    #[test]
+    fn shrinks_only_taller_inputs_keeping_an_even_width() {
+        assert_eq!(fit_height((1920, 1080), 720), (1280, 720));
+        assert_eq!(fit_height((1440, 1080), 540), (720, 540));
+        assert_eq!(fit_height((1000, 1001), 720), (720, 720));
+        assert_eq!(fit_height((1280, 720), 1080), (1280, 720));
     }
 }
