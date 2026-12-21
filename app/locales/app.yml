@@ -348,6 +348,9 @@ job.image:
 job.upscalingImage:
   en: "Upscaling · about %{time} left"
   zh-Hant: "放大中 · 約剩 %{time}"
+job.upscalingTiles:
+  en: "Tile %{done} of %{total} done · about %{time} left"
+  zh-Hant: "已完成 %{done} / %{total} 塊 · 約剩 %{time}"
 job.doneImage:
   en: "Done in %{time}"
   zh-Hant: "完成，用時 %{time}"

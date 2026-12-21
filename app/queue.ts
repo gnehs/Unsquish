@@ -43,12 +43,19 @@ export interface VideoInfo {
 
 export type JobState =
   | { kind: "queued" }
-  /** The process started and is loading the models. */
-  | { kind: "loading"; startedAt: number }
+  /** The process started and is loading the models, or upscaling an image: `tiles` counts an
+   * image cut in more than one tile, `at` when the last one finished. */
+  | { kind: "loading"; startedAt: number; tiles?: Tiles }
   | { kind: "running"; startedAt: number; done: number; total: number; secondsPerFrame: number; eta: number; etaAt: number }
   | { kind: "done"; elapsed: number; frames: number }
   | { kind: "failed"; message: string }
   | { kind: "cancelled" };
+
+export interface Tiles {
+  done: number;
+  total: number;
+  at: number;
+}
 
 export interface Preview {
   input: string;
@@ -112,15 +119,26 @@ function frameSeconds(job: Job) {
   return (job.info.image ? imageRates[scale] : job.info.frames * rates()[scale]) * megapixels(job.info);
 }
 
+/** Seconds per tile so far, counting the model's loading in the first. */
+function tileSeconds(startedAt: number, tiles: Tiles) {
+  return (tiles.at - startedAt) / 1000 / tiles.done;
+}
+
 /** How far along a job is, 0 to 100. An image reports nothing until it is done, so its
- * progress is the time spent against the estimate. */
+ * progress is the time spent against the estimate; one cut in tiles moves a tile at a time,
+ * and through each tile at the rate of the ones before it. */
 export function progress(job: Job, at: number) {
   const s = job.state;
   if (s.kind === "done") return 100;
   if (s.kind === "running") return (100 * s.done) / Math.max(1, s.total);
   if (s.kind === "loading" && job.info.image) {
-    const elapsed = (at - s.startedAt) / 1000;
-    return Math.min(95, (100 * elapsed) / (elapsed + remaining(job, at)));
+    const tiles = s.tiles ?? { done: 0, total: 1, at: s.startedAt };
+    if (tiles.done === 0) {
+      const elapsed = (at - s.startedAt) / 1000;
+      return Math.min(95 / tiles.total, (100 * elapsed) / (elapsed + remaining(job, at)));
+    }
+    const through = Math.min(0.95, (at - tiles.at) / 1000 / tileSeconds(s.startedAt, tiles));
+    return (100 * (tiles.done + through)) / tiles.total;
   }
   return 0;
 }
@@ -132,9 +150,12 @@ export function remaining(job: Job, at: number): number {
     case "queued":
       return startupSeconds + frameSeconds(job);
     case "loading":
-      return job.info.image
-        ? Math.max(0, startupSeconds + frameSeconds(job) - (at - s.startedAt) / 1000)
-        : Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + frameSeconds(job);
+      if (!job.info.image) return Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + frameSeconds(job);
+      if (s.tiles && s.tiles.done > 0) {
+        const left = (s.tiles.total - s.tiles.done) * tileSeconds(s.startedAt, s.tiles);
+        return Math.max(0, left - (at - s.tiles.at) / 1000);
+      }
+      return Math.max(0, startupSeconds + frameSeconds(job) - (at - s.startedAt) / 1000);
     case "running":
       return Math.max(0, s.eta - (at - s.etaAt) / 1000);
     default:
@@ -308,6 +329,15 @@ async function start(job: Job) {
       return;
     }
     switch (event.event) {
+      case "start":
+        if (event.tiles && event.tiles.cols * event.tiles.rows > 1) {
+          const tiles = { done: 0, total: event.tiles.cols * event.tiles.rows, at: Date.now() };
+          update(job.id, () => ({ state: { kind: "loading", startedAt, tiles } }));
+        }
+        break;
+      case "tile":
+        update(job.id, () => ({ state: { kind: "loading", startedAt, tiles: { done: event.done, total: event.total, at: Date.now() } } }));
+        break;
       case "progress": {
         const total = event.total ?? job.info.frames;
         const learned = event.seconds_per_frame / megapixels(job.info);

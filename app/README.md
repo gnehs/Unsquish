@@ -111,8 +111,10 @@ its quarantine attribute removed once; the release notes say how.
   `relayvsr` on `PATH` or move the app.
 - ffmpeg is not bundled: the app asks for Homebrew's.
 - A task that stops part way starts over; `relayvsr` does not resume yet.
-- An image reports no progress until it is done, so its bar follows the time estimate. An image
-  too large for the Mac's memory is upscaled in tiles, one after another, so it no longer pushes
-  other apps into swap or gets refused for its size on a 64 GB Mac.
+- An image too large for the Mac's memory is upscaled in tiles, one after another, so it no longer
+  pushes other apps into swap or gets refused for its size on a 64 GB Mac. Its bar moves a tile at
+  a time, and through each tile at the rate of the ones before it; the status says how many tiles
+  are done. An image upscaled whole reports nothing until it is done, so its bar follows the time
+  estimate.
 - Previews are JPEGs written every two seconds, so the before and after views are lossy copies
   of the frames, up to 3840 pixels wide.

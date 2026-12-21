@@ -103,7 +103,10 @@ function status(job: Job, at: number) {
         ? t("job.queued", { time: duration(remaining(job, at)) })
         : t("job.waitingModel", { scale: String(job.options.scale) });
     case "loading":
-      return job.info.image ? t("job.upscalingImage", { time: duration(remaining(job, at)) }) : t("job.loading");
+      if (!job.info.image) return t("job.loading");
+      return s.tiles
+        ? t("job.upscalingTiles", { done: String(s.tiles.done), total: String(s.tiles.total), time: duration(remaining(job, at)) })
+        : t("job.upscalingImage", { time: duration(remaining(job, at)) });
     case "running":
       return t("job.running", { done: String(s.done), total: String(s.total), fps: fps(s.secondsPerFrame), time: duration(remaining(job, at)) });
     case "done":
