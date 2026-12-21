@@ -231,20 +231,29 @@ async function probe(path: string): Promise<VideoInfo> {
 }
 
 /** Add videos and images to the queue; returns the paths that could not be read. */
-export async function add(paths: string[], options: Options): Promise<string[]> {
+export type Probed = { input: string; info: VideoInfo };
+
+/** Reads each of `paths`, so a question can be asked about them before they are added. */
+export async function probeAll(paths: string[]): Promise<{ probed: Probed[]; failed: string[] }> {
+  const probed: Probed[] = [];
   const failed: string[] = [];
   for (const input of paths) {
     try {
-      const info = await probe(input);
-      const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null, warning: null };
-      jobs.update((list) => [...list, job]);
-      thumbnail(job);
+      probed.push({ input, info: await probe(input) });
     } catch {
       failed.push(input);
     }
   }
+  return { probed, failed };
+}
+
+export function add(probed: Probed[], options: Options) {
+  for (const { input, info } of probed) {
+    const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null, warning: null };
+    jobs.update((list) => [...list, job]);
+    thumbnail(job);
+  }
   pump();
-  return failed;
 }
 
 /** A still from 30% into a video, or the image itself, so the row shows what it is before it runs. */

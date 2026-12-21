@@ -11,8 +11,8 @@ import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
-  jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize,
-  type Job, type Scale,
+  jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize,
+  type Job, type Scale, type Probed,
 } from "./queue";
 
 const selectedId = signal<string | null>(null);
@@ -50,29 +50,39 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-/** Asks which scale `media` are added at, and the height they are shrunk to first; the last choices are preselected. */
-async function chooseScale(media: string[]): Promise<{ scale: Scale; maxHeight: number | null } | null> {
-  const maxHeight = signal(defaults().maxHeight ?? 0);
+/** Heights an input can be shrunk to before upscaling: only those below the tallest input do anything. */
+const shrinkHeights = [1080, 720, 540];
+
+/** Asks which scale `media` are added at, and the height to shrink them to first when one is
+ * below the tallest; the last choices are preselected. `maxHeight` is `undefined` when not asked. */
+async function chooseScale(media: Probed[]): Promise<{ scale: Scale; maxHeight?: number | null } | null> {
+  const tallest = Math.max(...media.map((m) => m.info.height));
+  const heights = shrinkHeights.filter((rows) => rows < tallest);
+  const last = defaults().maxHeight;
+  const maxHeight = signal(last && heights.includes(last) ? last : 0);
   const id = await ask({
     title: t("add.scaleTitle"),
-    description: media.length === 1 ? fileName(media[0]) : t("add.scaleBodyMany", { count: String(media.length) }),
-    body: () => (
-      <View class="flex-row items-center gap-3">
-        <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.maxHeight")}</Text>
-        <Segmented
-          id="max-height"
-          size="md"
-          options={[{ value: 0, label: t("add.maxHeightOff") }, ...[1080, 720, 540].map((rows) => ({ value: rows, label: `${rows}p` }))]}
-          value={maxHeight}
-          onChange={(rows) => maxHeight.set(rows)}
-        />
-      </View>
-    ),
+    description: media.length === 1 ? fileName(media[0].input) : t("add.scaleBodyMany", { count: String(media.length) }),
+    body: heights.length
+      ? () => (
+          <View class="flex-row items-center gap-3">
+            <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.maxHeight")}</Text>
+            <Segmented
+              id="max-height"
+              size="md"
+              options={[{ value: 0, label: t("add.maxHeightOff") }, ...heights.map((rows) => ({ value: rows, label: `${rows}p` }))]}
+              value={maxHeight}
+              onChange={(rows) => maxHeight.set(rows)}
+            />
+          </View>
+        )
+      : undefined,
     cancel: t("add.cancel"),
     actions: ([2, 4] as const).map((scale) => ({ id: `x${scale}`, label: `×${scale}`, variant: defaults().scale === scale ? "primary" : "secondary" })),
   });
   const scale = id === "x2" ? 2 : id === "x4" ? 4 : null;
-  return scale ? { scale, maxHeight: untracked(maxHeight) || null } : null;
+  if (!scale) return null;
+  return heights.length ? { scale, maxHeight: untracked(maxHeight) || null } : { scale };
 }
 
 async function addPaths(paths: string[]) {
@@ -85,12 +95,14 @@ async function addPaths(paths: string[]) {
   const media = paths.filter((p) => isVideo(p) || isImage(p));
   if (media.length < paths.length) notice.set(t("notice.skipped", { count: String(paths.length - media.length) }));
   if (!media.length) return;
-  const choice = await chooseScale(media);
+  const { probed, failed } = await probeAll(media);
+  if (failed.length) notice.set(t("notice.unreadable", { files: failed.map(fileName).join(", ") }));
+  if (!probed.length) return;
+  const choice = await chooseScale(probed);
   if (!choice) return;
   setDefaults(choice);
-  const failed = await add(media, defaults());
-  if (failed.length) notice.set(t("notice.unreadable", { files: failed.map(fileName).join(", ") }));
-  if (media.length > failed.length) selectedId.set(null);
+  add(probed, { ...defaults(), maxHeight: choice.maxHeight ?? null });
+  selectedId.set(null);
 }
 
 /** The system's open dialog, through AppleScript: TSX's picker gives bytes, not paths. */
