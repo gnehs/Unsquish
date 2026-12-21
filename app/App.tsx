@@ -50,15 +50,29 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-/** Asks which scale `media` are added at; the last choice is the primary button. */
-async function chooseScale(media: string[]): Promise<Scale | null> {
+/** Asks which scale `media` are added at, and the height they are shrunk to first; the last choices are preselected. */
+async function chooseScale(media: string[]): Promise<{ scale: Scale; maxHeight: number | null } | null> {
+  const maxHeight = signal(defaults().maxHeight ?? 0);
   const id = await ask({
     title: t("add.scaleTitle"),
     description: media.length === 1 ? fileName(media[0]) : t("add.scaleBodyMany", { count: String(media.length) }),
+    body: () => (
+      <View class="flex-row items-center gap-3">
+        <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.maxHeight")}</Text>
+        <Segmented
+          id="max-height"
+          size="md"
+          options={[{ value: 0, label: t("add.maxHeightOff") }, ...[1080, 720, 540].map((rows) => ({ value: rows, label: `${rows}p` }))]}
+          value={maxHeight}
+          onChange={(rows) => maxHeight.set(rows)}
+        />
+      </View>
+    ),
     cancel: t("add.cancel"),
     actions: ([2, 4] as const).map((scale) => ({ id: `x${scale}`, label: `×${scale}`, variant: defaults().scale === scale ? "primary" : "secondary" })),
   });
-  return id === "x2" ? 2 : id === "x4" ? 4 : null;
+  const scale = id === "x2" ? 2 : id === "x4" ? 4 : null;
+  return scale ? { scale, maxHeight: untracked(maxHeight) || null } : null;
 }
 
 async function addPaths(paths: string[]) {
@@ -71,10 +85,10 @@ async function addPaths(paths: string[]) {
   const media = paths.filter((p) => isVideo(p) || isImage(p));
   if (media.length < paths.length) notice.set(t("notice.skipped", { count: String(paths.length - media.length) }));
   if (!media.length) return;
-  const scale = await chooseScale(media);
-  if (!scale) return;
-  setDefaults({ scale });
-  const failed = await add(media, { ...defaults(), scale });
+  const choice = await chooseScale(media);
+  if (!choice) return;
+  setDefaults(choice);
+  const failed = await add(media, defaults());
   if (failed.length) notice.set(t("notice.unreadable", { files: failed.map(fileName).join(", ") }));
   if (media.length > failed.length) selectedId.set(null);
 }

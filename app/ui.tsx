@@ -301,6 +301,8 @@ export function Bar(props: { value: number; tone?: "primary" | "success" | "dest
 type Question = {
   title: string;
   description?: string;
+  /** Choices asked with the question, between its text and its buttons. */
+  body?: () => JSX.Element;
   cancel: string;
   /** The answers, right of `cancel` in this order: `ask` resolves with the chosen one's `id`. */
   actions: { id: string; label: string; variant?: Variant }[];
@@ -342,6 +344,7 @@ export function Prompt() {
               <Text class="text-[15px] font-bold text-popover-foreground">{q.title}</Text>
               {q.description ? <Text class="text-[13px] leading-5 text-muted-foreground">{q.description}</Text> : null}
             </View>
+            {q.body?.() ?? null}
             <View class="flex-row items-center gap-2">
               <Button label={q.cancel} size="lg" testID="ask-cancel" onPress={() => answer(null)} />
               <View class="flex-1" />
