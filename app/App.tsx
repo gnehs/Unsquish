@@ -11,7 +11,7 @@ import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
-  jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, isImage, isVideo,
+  jobs, now, active, queueRemaining, remaining, progress, add, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize,
   type Job, type Scale,
 } from "./queue";
 
@@ -118,8 +118,11 @@ function status(job: Job, at: number) {
   }
 }
 
-function outputSize(job: Job) {
-  return `${job.info.width * job.options.scale}×${job.info.height * job.options.scale}`;
+/** The input's size, through the size it is shrunk to first, to the output's. */
+function sizes(job: Job) {
+  const { width, height } = inputSize(job);
+  const shrunk = width === job.info.width ? "" : ` → ${width}×${height}`;
+  return `${job.info.width}×${job.info.height}${shrunk} → ${width * job.options.scale}×${height * job.options.scale}`;
 }
 
 function Thumbnail(props: { job: () => Job }) {
@@ -317,8 +320,8 @@ function Toolbar(props: { children?: JSX.Element }) {
             <Text class="text-[13px] font-bold text-foreground line-clamp-1">{fileName(job()!.state.kind === "done" ? job()!.output : job()!.input)}</Text>
             <Text class="text-[11px] text-muted-foreground line-clamp-1">
               {job()!.info.image
-                ? `${job()!.info.width}×${job()!.info.height} → ${outputSize(job()!)} · ${t("job.image")}`
-                : `${job()!.info.width}×${job()!.info.height} → ${outputSize(job()!)} · ${t("job.frames", { count: String(job()!.info.frames) })} · ${Math.round(job()!.info.fps * 100) / 100} fps`}
+                ? `${sizes(job()!)} · ${t("job.image")}`
+                : `${sizes(job()!)} · ${t("job.frames", { count: String(job()!.info.frames) })} · ${Math.round(job()!.info.fps * 100) / 100} fps`}
             </Text>
           </>
         ) : (

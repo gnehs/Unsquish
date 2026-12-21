@@ -14,6 +14,17 @@ export interface Options {
   scale: Scale;
   encoder: Encoder;
   decoder: Decoder;
+  /** Shrink a taller input to this many rows before upscaling it; `null` upscales it as it is. */
+  maxHeight: number | null;
+}
+
+/** The size the models upscale: the input, shrunk to `maxHeight` rows when it is taller, as
+ * `relayvsr --max-height` does. */
+export function inputSize(job: Job): { width: number; height: number } {
+  const { width, height } = job.info;
+  const max = job.options.maxHeight;
+  if (!max || height <= max) return { width, height };
+  return { width: Math.max(2, Math.round((width * max) / height / 2) * 2), height: max };
 }
 
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"];
@@ -106,8 +117,9 @@ function update(id: string, change: (job: Job) => Partial<Job>) {
   jobs.update((list) => list.map((job) => (job.id === id ? { ...job, ...change(job) } : job)));
 }
 
-function megapixels(info: VideoInfo) {
-  return (info.width * info.height) / 1e6;
+function megapixels(job: Job) {
+  const { width, height } = inputSize(job);
+  return (width * height) / 1e6;
 }
 
 /** Seconds per input megapixel for one image on each model, from 1920x1080 and 2560x1440 runs. */
@@ -116,7 +128,7 @@ const imageRates: Record<number, number> = { 4: 8.5, 2: 2 };
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {
   const scale = job.options.scale;
-  return (job.info.image ? imageRates[scale] : job.info.frames * rates()[scale]) * megapixels(job.info);
+  return (job.info.image ? imageRates[scale] : job.info.frames * rates()[scale]) * megapixels(job);
 }
 
 /** Seconds per tile so far, counting the model's loading in the first. */
@@ -313,6 +325,7 @@ async function start(job: Job) {
     "--progress", "json",
     "--preview-dir", previews,
     "--weights", weightsDir,
+    ...(job.options.maxHeight ? ["--max-height", String(job.options.maxHeight)] : []),
   ];
   try {
     child = process.spawn(await command("relayvsr"), args, { lines: true });
@@ -340,7 +353,7 @@ async function start(job: Job) {
         break;
       case "progress": {
         const total = event.total ?? job.info.frames;
-        const learned = event.seconds_per_frame / megapixels(job.info);
+        const learned = event.seconds_per_frame / megapixels(job);
         // The first window includes Wan's warm-up; learn once the rate has settled.
         if (event.done >= 32 && !job.info.image) rates.update((r) => ({ ...r, [job.options.scale]: learned }));
         update(job.id, () => ({

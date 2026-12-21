@@ -97,6 +97,10 @@ function Output() {
     { value: "videotoolbox", title: t("decoder.videotoolbox") },
     { value: "software", title: t("decoder.software") },
   ];
+  const heights = (): { value: string; title: string }[] => [
+    { value: "off", title: t("settings.maxHeightOff") },
+    ...[1080, 720, 540].map((rows) => ({ value: String(rows), title: `${rows}p` })),
+  ];
   return (
     <>
       <Group title={t("settings.newTasks")} footer={t("settings.outputFooter")}>
@@ -105,6 +109,16 @@ function Output() {
         </Row>
         <Row label={t("settings.decoder")} detail={t("settings.decoderDetail")} last>
           <Dropdown id="decoder" items={decoders} value={() => defaults().decoder} onChange={(decoder) => setDefaults({ decoder })} />
+        </Row>
+      </Group>
+      <Group title={t("settings.advanced")} footer={t("settings.maxHeightFooter")}>
+        <Row label={t("settings.maxHeight")} detail={t("settings.maxHeightDetail")} last>
+          <Dropdown
+            id="max-height"
+            items={heights}
+            value={() => String(defaults().maxHeight ?? "off")}
+            onChange={(value) => setDefaults({ maxHeight: value === "off" ? null : Number(value) })}
+          />
         </Row>
       </Group>
     </>

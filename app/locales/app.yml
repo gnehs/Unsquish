@@ -336,6 +336,21 @@ settings.decoder:
 settings.decoderDetail:
   en: "How the input video is read"
   zh-Hant: "讀取原始影片的方式"
+settings.advanced:
+  en: "Advanced"
+  zh-Hant: "進階"
+settings.maxHeight:
+  en: "Shrink first to"
+  zh-Hant: "先縮小到"
+settings.maxHeightDetail:
+  en: "Taller inputs are shrunk before upscaling"
+  zh-Hant: "比這更高的輸入會先縮小再放大"
+settings.maxHeightOff:
+  en: "Don't shrink"
+  zh-Hant: "不縮小"
+settings.maxHeightFooter:
+  en: "A 1080p video shrunk to 720p comes out 2560×1440 at ×2, in less time and memory."
+  zh-Hant: "例如 1080p 影片先縮到 720p，×2 會輸出 2560×1440，花的時間和記憶體都比較少。"
 settings.outputFooter:
   en: "Results are saved beside the original with .x2 or .x4 added, keeping the original audio."
   zh-Hant: "輸出存放在原檔旁，檔名加上 .x2 或 .x4，並保留原本的音訊。"

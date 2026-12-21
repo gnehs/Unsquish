@@ -8,7 +8,7 @@ export type Appearance = "system" | "light" | "dark";
 export const language = signal<Language>("system");
 export const appearance = signal<Appearance>("system");
 /** What a newly added task starts with. */
-export const defaults = signal<Options>({ scale: 4, encoder: "hevc-videotoolbox", decoder: "videotoolbox" });
+export const defaults = signal<Options>({ scale: 4, encoder: "hevc-videotoolbox", decoder: "videotoolbox", maxHeight: null });
 export const settingsOpen = signal(false);
 
 function save(key: string, value: unknown) {

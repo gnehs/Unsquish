@@ -22,7 +22,9 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   opens in the same views against its source, at full size.
 - **Settings** (⌘,), a panel over the main window, as are its questions and the scale asked when
   adding files. General sets the language (system, 繁體中文 or English) and the appearance
-  (auto, light or dark). Output sets the encoder and decoder for new tasks.
+  (auto, light or dark). Output sets the encoder and decoder for new tasks and, under Advanced,
+  a height (1080p, 720p or 540p) to shrink taller inputs to before upscaling them, so a 1080p
+  video at x2 comes out 2560×1440; the task's details show the size it is shrunk to.
   Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,
   and moves it to the Trash. Choices are kept with nsh's `Storage` and applied before the window
   opens.
