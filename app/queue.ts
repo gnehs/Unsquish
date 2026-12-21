@@ -15,16 +15,19 @@ export interface Options {
   encoder: Encoder;
   decoder: Decoder;
   /** Shrink a taller input to this many rows before upscaling it; `null` upscales it as it is. */
-  maxHeight: number | null;
+  /** The shorter side an input is shrunk to first, as `relayvsr --shrink-to`: 720 for 720p. */
+  shrinkTo: number | null;
 }
 
-/** The size the models upscale: the input, shrunk to `maxHeight` rows when it is taller, as
- * `relayvsr --max-height` does. */
+/** The size the models upscale: the input, its shorter side shrunk to `shrinkTo` when longer, as
+ * `relayvsr --shrink-to` does. */
 export function inputSize(job: Job): { width: number; height: number } {
   const { width, height } = job.info;
-  const max = job.options.maxHeight;
-  if (!max || height <= max) return { width, height };
-  return { width: Math.max(2, Math.round((width * max) / height / 2) * 2), height: max };
+  const side = job.options.shrinkTo;
+  const short = Math.min(width, height);
+  if (!side || short <= side) return { width, height };
+  const long = Math.max(2, Math.round((Math.max(width, height) * side) / short / 2) * 2);
+  return width < height ? { width: side, height: long } : { width: long, height: side };
 }
 
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"];
@@ -334,7 +337,7 @@ async function start(job: Job) {
     "--progress", "json",
     "--preview-dir", previews,
     "--weights", weightsDir,
-    ...(job.options.maxHeight ? ["--max-height", String(job.options.maxHeight)] : []),
+    ...(job.options.shrinkTo ? ["--shrink-to", String(job.options.shrinkTo)] : []),
   ];
   try {
     child = process.spawn(await command("relayvsr"), args, { lines: true });

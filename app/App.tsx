@@ -50,29 +50,29 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-/** Heights an input can be shrunk to before upscaling: only those below the tallest input do anything. */
-const shrinkHeights = [1080, 720, 540];
+/** What an input can be shrunk to before upscaling, by its shorter side: 720 is 720p in landscape or portrait. */
+const shrinkSides = [1080, 720, 540];
 
-/** Asks which scale `media` are added at, and the height to shrink them to first when one is
- * below the tallest; the last choices are preselected. `maxHeight` is `undefined` when not asked. */
-async function chooseScale(media: Probed[]): Promise<{ scale: Scale; maxHeight?: number | null } | null> {
-  const tallest = Math.max(...media.map((m) => m.info.height));
-  const heights = shrinkHeights.filter((rows) => rows < tallest);
-  const last = defaults().maxHeight;
-  const maxHeight = signal(last && heights.includes(last) ? last : 0);
+/** Asks which scale `media` are added at, and what to shrink them to first when a choice would
+ * shrink one; the last choices are preselected. `shrinkTo` is `undefined` when not asked. */
+async function chooseScale(media: Probed[]): Promise<{ scale: Scale; shrinkTo?: number | null } | null> {
+  const largest = Math.max(...media.map((m) => Math.min(m.info.width, m.info.height)));
+  const sides = shrinkSides.filter((side) => side < largest);
+  const last = defaults().shrinkTo;
+  const shrinkTo = signal(last && sides.includes(last) ? last : 0);
   const id = await ask({
     title: t("add.scaleTitle"),
     description: media.length === 1 ? fileName(media[0].input) : t("add.scaleBodyMany", { count: String(media.length) }),
-    body: heights.length
+    body: sides.length
       ? () => (
           <View class="flex-row items-center gap-3">
-            <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.maxHeight")}</Text>
+            <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.shrinkTo")}</Text>
             <Segmented
-              id="max-height"
+              id="shrink-to"
               size="md"
-              options={[{ value: 0, label: t("add.maxHeightOff") }, ...heights.map((rows) => ({ value: rows, label: `${rows}p` }))]}
-              value={maxHeight}
-              onChange={(rows) => maxHeight.set(rows)}
+              options={[{ value: 0, label: t("add.shrinkToOff") }, ...sides.map((side) => ({ value: side, label: `${side}p` }))]}
+              value={shrinkTo}
+              onChange={(side) => shrinkTo.set(side)}
             />
           </View>
         )
@@ -82,7 +82,7 @@ async function chooseScale(media: Probed[]): Promise<{ scale: Scale; maxHeight?:
   });
   const scale = id === "x2" ? 2 : id === "x4" ? 4 : null;
   if (!scale) return null;
-  return heights.length ? { scale, maxHeight: untracked(maxHeight) || null } : { scale };
+  return sides.length ? { scale, shrinkTo: untracked(shrinkTo) || null } : { scale };
 }
 
 async function addPaths(paths: string[]) {
@@ -101,7 +101,7 @@ async function addPaths(paths: string[]) {
   const choice = await chooseScale(probed);
   if (!choice) return;
   setDefaults(choice);
-  add(probed, { ...defaults(), maxHeight: choice.maxHeight ?? null });
+  add(probed, { ...defaults(), shrinkTo: choice.shrinkTo ?? null });
   selectedId.set(null);
 }
 

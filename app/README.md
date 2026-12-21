@@ -20,9 +20,9 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   views chosen in the toolbar: 分割畫面 (side by side, zoomed together) and 左右拉 (drag the
   divider across one image). A finished task plays its video, or shows its last frame, with buttons in the toolbar to show the result in Finder and to open it. A finished image
   opens in the same views against its source, at full size.
-- **Adding files** asks the scale, and a height (1080p, 720p or 540p, only those below the tallest
-  input) to shrink taller inputs to before upscaling them, so a 1080p video at x2 comes out
-  2560×1440. Both start from the last choice, and the task's details show the size it is shrunk
+- **Adding files** asks the scale, and a size (1080p, 720p or 540p by the shorter side, in landscape or
+  portrait, only those below the largest input) to shrink larger inputs to before upscaling them,
+  so a 1080p video at x2 comes out 2560×1440. Both start from the last choice, and the task's details show the size it is shrunk
   to.
 - **Settings** (⌘,), a panel over the main window, as are its questions and the scale asked when
   adding files. General sets the language (system, 繁體中文 or English) and the appearance

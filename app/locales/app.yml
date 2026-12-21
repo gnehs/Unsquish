@@ -48,10 +48,10 @@ add.scaleTitle:
 add.scaleBodyMany:
   en: "%{count} files"
   zh-Hant: "%{count} 個檔案"
-add.maxHeight:
+add.shrinkTo:
   en: "Shrink first to"
   zh-Hant: "先縮小到"
-add.maxHeightOff:
+add.shrinkToOff:
   en: "Off"
   zh-Hant: "不縮小"
 add.cancel:

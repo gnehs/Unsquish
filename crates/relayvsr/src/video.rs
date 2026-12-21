@@ -29,20 +29,22 @@ pub struct VideoInfo {
     pub source_size: (usize, usize),
 }
 
-/// `size` shrunk to `max_height` rows, keeping its aspect ratio with an even width, when it is
-/// taller; otherwise `size` itself.
-pub fn fit_height((width, height): (usize, usize), max_height: usize) -> (usize, usize) {
-    if height <= max_height {
+/// `size` shrunk so its shorter side is `short_side` pixels, keeping its aspect ratio with an
+/// even longer side, when that side is longer: 720 makes 1920x1080 1280x720 and 1080x1920
+/// 720x1280. It never grows.
+pub fn shrink_to((width, height): (usize, usize), short_side: usize) -> (usize, usize) {
+    let short = width.min(height);
+    if short <= short_side {
         return (width, height);
     }
-    let fitted = (width as f64 * max_height as f64 / height as f64 / 2.0).round() as usize * 2;
-    (fitted.max(2), max_height)
+    let long = (width.max(height) as f64 * short_side as f64 / short as f64 / 2.0).round() as usize * 2;
+    if width < height { (short_side, long.max(2)) } else { (long.max(2), short_side) }
 }
 
 impl VideoInfo {
-    /// Decode frames no taller than `max_height`, shrunk with Lanczos.
-    pub fn fit_height(self, max_height: usize) -> Self {
-        let (width, height) = fit_height(self.source_size, max_height);
+    /// Decode frames whose shorter side is no more than `short_side`, shrunk with Lanczos.
+    pub fn shrink_to(self, short_side: usize) -> Self {
+        let (width, height) = shrink_to(self.source_size, short_side);
         Self { width, height, ..self }
     }
 
@@ -371,10 +373,10 @@ pub struct Image {
 }
 
 impl Image {
-    /// The image shrunk with Lanczos to no more than `max_height` rows, as
-    /// [`VideoInfo::fit_height`] shrinks a video's frames.
-    pub fn fit_height(self, max_height: usize) -> Result<Self> {
-        let (width, height) = fit_height((self.width, self.height), max_height);
+    /// The image shrunk with Lanczos so its shorter side is no more than `short_side`, as
+    /// [`VideoInfo::shrink_to`] shrinks a video's frames.
+    pub fn shrink_to(self, short_side: usize) -> Result<Self> {
+        let (width, height) = shrink_to((self.width, self.height), short_side);
         if (width, height) == (self.width, self.height) {
             return Ok(self);
         }
@@ -510,13 +512,15 @@ impl ImageWriter {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_height;
+    use super::shrink_to;
 
     #[test]
-    fn shrinks_only_taller_inputs_keeping_an_even_width() {
-        assert_eq!(fit_height((1920, 1080), 720), (1280, 720));
-        assert_eq!(fit_height((1440, 1080), 540), (720, 540));
-        assert_eq!(fit_height((1000, 1001), 720), (720, 720));
-        assert_eq!(fit_height((1280, 720), 1080), (1280, 720));
+    fn shrinks_the_shorter_side_in_either_orientation() {
+        assert_eq!(shrink_to((1920, 1080), 720), (1280, 720));
+        assert_eq!(shrink_to((1440, 1080), 540), (720, 540));
+        assert_eq!(shrink_to((1000, 1001), 720), (720, 720));
+        assert_eq!(shrink_to((1080, 1920), 720), (720, 1280));
+        assert_eq!(shrink_to((720, 1280), 1080), (720, 1280));
+        assert_eq!(shrink_to((1280, 720), 1080), (1280, 720));
     }
 }
