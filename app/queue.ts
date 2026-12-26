@@ -14,20 +14,27 @@ export interface Options {
   scale: Scale;
   encoder: Encoder;
   decoder: Decoder;
-  /** Shrink a taller input to this many rows before upscaling it; `null` upscales it as it is. */
-  /** The shorter side an input is shrunk to first, as `relayvsr --shrink-to`: 720 for 720p. */
+  /** The shorter side a larger input is shrunk to first, as `relayvsr --shrink-to`: 720 for 720p;
+   * `null` upscales it as it is. */
   shrinkTo: number | null;
 }
 
-/** The size the models upscale: the input, its shorter side shrunk to `shrinkTo` when longer, as
- * `relayvsr --shrink-to` does. */
-export function inputSize(job: Job): { width: number; height: number } {
-  const { width, height } = job.info;
-  const side = job.options.shrinkTo;
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** `size` with its shorter side shrunk to `side` when longer, as `relayvsr --shrink-to` does. */
+export function shrink({ width, height }: Size, side: number | null): Size {
   const short = Math.min(width, height);
   if (!side || short <= side) return { width, height };
   const long = Math.max(2, Math.round((Math.max(width, height) * side) / short / 2) * 2);
   return width < height ? { width: side, height: long } : { width: long, height: side };
+}
+
+/** The size the models upscale. */
+export function inputSize(job: Job): Size {
+  return shrink(job.info, job.options.shrinkTo);
 }
 
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"];

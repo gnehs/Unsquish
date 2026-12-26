@@ -1,6 +1,6 @@
 import { mount, signal, computed, untracked, effect, token, windowSize, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
-import { Dialog } from "nsh/base";
+import { Dialog, NumberInput, Slider } from "nsh/base";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
 import { createCompare, fileUrl } from "./Compare";
@@ -11,7 +11,7 @@ import { models, modelOf, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
-  jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize,
+  jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize, shrink,
   type Job, type Scale, type Probed,
 } from "./queue";
 
@@ -50,39 +50,80 @@ function fps(secondsPerFrame: number) {
   return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
 }
 
-/** What an input can be shrunk to before upscaling, by its shorter side: 720 is 720p in landscape or portrait. */
-const shrinkSides = [1080, 720, 540];
+/** The smallest shorter side the dialog shrinks to. */
+const smallestSide = 180;
 
-/** Asks which scale `media` are added at, and what to shrink them to first when a choice would
- * shrink one; the last choices are preselected. `shrinkTo` is `undefined` when not asked. */
-async function chooseScale(media: Probed[]): Promise<{ scale: Scale; shrinkTo?: number | null } | null> {
+/** The size to shrink to before upscaling, by the shorter side: a slider for the round sizes and a
+ * field for any other. `largest`, the slider's end, shrinks nothing. */
+function ShrinkTo(props: { media: Probed[]; largest: number; side: () => number | null; onChange: (side: number | null) => void }) {
+  const result = () => {
+    const side = props.side() ?? props.largest;
+    if (props.media.length > 1) {
+      const count = props.media.filter((m) => Math.min(m.info.width, m.info.height) > side).length;
+      return count ? t("add.shrinkToSome", { count: String(count) }) : t("add.shrinkToOff");
+    }
+    const { width, height } = shrink(props.media[0].info, Math.max(side, smallestSide));
+    const outputs = [2, 4].map((scale) => `×${scale} ${width * scale}×${height * scale}`).join(" · ");
+    return `${side < props.largest ? `${width}×${height}` : t("add.shrinkToOff")} → ${outputs}`;
+  };
+  return (
+    <View class="gap-1.5">
+      <View class="flex-row items-center gap-1.5">
+        <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.shrinkTo")}</Text>
+        <NumberInput
+          testID="shrink-to-field"
+          accessibilityLabel={t("add.shrinkTo")}
+          value={props.side()}
+          min={smallestSide}
+          max={props.largest}
+          placeholder={String(props.largest)}
+          onChange={(e) => props.onChange(e.value)}
+          class="h-6 w-16 flex-row items-center rounded-[6px] border border-input px-2 focus-within:border-ring"
+          inputClass="flex-1 text-right text-[13px] text-popover-foreground"
+          decrementButtonClass="hidden"
+          incrementButtonClass="hidden"
+        />
+        <Text class="text-[13px] text-muted-foreground">p</Text>
+      </View>
+      <Slider
+        testID="shrink-to"
+        accessibilityLabel={t("add.shrinkTo")}
+        value={props.side() ?? props.largest}
+        min={smallestSide}
+        max={props.largest}
+        step={20}
+        onChange={(e) => props.onChange(e.value as number)}
+        trackClass="h-6 justify-center px-2"
+        indicatorClass="h-1 rounded-full bg-track"
+        rangeClass="rounded-full bg-primary"
+        thumbClass="size-4 rounded-full border border-border bg-white shadow-sm focus-visible:border-ring"
+      />
+      <Text testID="shrink-to-result" class="text-[11px] text-muted-foreground">{result()}</Text>
+    </View>
+  );
+}
+
+/** Asks which scale `media` are added at, and what to shrink them to first when they are large
+ * enough to; the last choices are preselected. */
+async function chooseScale(media: Probed[]): Promise<{ scale: Scale; shrinkTo: number | null } | null> {
   const largest = Math.max(...media.map((m) => Math.min(m.info.width, m.info.height)));
-  const sides = shrinkSides.filter((side) => side < largest);
   const last = defaults().shrinkTo;
-  const shrinkTo = signal(last && sides.includes(last) ? last : 0);
+  const start = Math.min(last ?? largest, largest);
+  const side = signal<number | null>(start);
   const id = await ask({
     title: t("add.scaleTitle"),
     description: media.length === 1 ? fileName(media[0].input) : t("add.scaleBodyMany", { count: String(media.length) }),
-    body: sides.length
-      ? () => (
-          <View class="flex-row items-center gap-3">
-            <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.shrinkTo")}</Text>
-            <Segmented
-              id="shrink-to"
-              size="md"
-              options={[{ value: 0, label: t("add.shrinkToOff") }, ...sides.map((side) => ({ value: side, label: `${side}p` }))]}
-              value={shrinkTo}
-              onChange={(side) => shrinkTo.set(side)}
-            />
-          </View>
-        )
-      : undefined,
+    body: largest > smallestSide ? () => <ShrinkTo media={media} largest={largest} side={side} onChange={(value) => side.set(value)} /> : undefined,
     cancel: t("add.cancel"),
     actions: ([2, 4] as const).map((scale) => ({ id: `x${scale}`, label: `×${scale}`, variant: defaults().scale === scale ? "primary" : "secondary" })),
   });
   const scale = id === "x2" ? 2 : id === "x4" ? 4 : null;
   if (!scale) return null;
-  return sides.length ? { scale, shrinkTo: untracked(shrinkTo) || null } : { scale };
+  const chosen = untracked(side);
+  // Left alone, a last choice too large to shrink these files stays the default for larger ones.
+  if (chosen === start) return { scale, shrinkTo: last };
+  // The field reports what is typed before holding it to its range.
+  return { scale, shrinkTo: chosen !== null && chosen < largest ? Math.max(Math.round(chosen), smallestSide) : null };
 }
 
 async function addPaths(paths: string[]) {
@@ -101,7 +142,7 @@ async function addPaths(paths: string[]) {
   const choice = await chooseScale(probed);
   if (!choice) return;
   setDefaults(choice);
-  add(probed, { ...defaults(), shrinkTo: choice.shrinkTo ?? null });
+  add(probed, defaults());
   selectedId.set(null);
 }
 
