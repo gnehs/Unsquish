@@ -61,14 +61,23 @@ add.model.fast:
   en: "Fast"
   zh-Hant: "快速"
 add.modelDetail.relayvsr:
-  en: "RelayVSR restores the most detail, and takes the longest."
-  zh-Hant: "RelayVSR 補回最多細節，花的時間也最長。"
+  en: "RelayVSR restores the most texture, such as leaves and fabric. For footage worth keeping."
+  zh-Hant: "RelayVSR 補回最多紋理，適合值得收藏的影片。"
 add.modelDetail.balanced:
-  en: "macOS's better super resolution: cleaner edges than Fast. macOS downloads its model on first use."
-  zh-Hant: "macOS 高品質超解析，邊緣比快速乾淨，首次會下載模型。"
+  en: "macOS's high-quality super resolution. Cleaner edges than Fast, softer texture than Best Quality."
+  zh-Hant: "macOS 高品質超解析，邊緣乾淨，紋理較柔和。"
 add.modelDetail.fast:
-  en: "macOS's own super resolution: many times faster, with softer detail and nothing to download."
-  zh-Hant: "macOS 內建超解析，快很多倍但細節較少，免下載。"
+  en: "macOS's low-latency super resolution, with the softest detail. For long videos or a quick look."
+  zh-Hant: "macOS 低延遲超解析，細節最柔和，適合長片或試看。"
+add.modelCost.relayvsr:
+  en: "Slowest · about 10 GB to download for each scale"
+  zh-Hant: "最慢 · 每種倍率要下載約 10 GB 的模型"
+add.modelCost.balanced:
+  en: "Several times faster at ×4, about 1.5 times at ×2 · macOS downloads a model on first use"
+  zh-Hant: "×4 快數倍，×2 約快 1.5 倍 · 首次使用會下載模型"
+add.modelCost.fast:
+  en: "About 20 times faster · nothing to download"
+  zh-Hant: "約快 20 倍 · 不用下載"
 add.shrinkTo:
   en: "Shrink first to"
   zh-Hant: "先縮小到"

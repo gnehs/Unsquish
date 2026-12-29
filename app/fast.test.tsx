@@ -7,6 +7,8 @@ const dir = decodeURIComponent(new URL("../inference/out/batch-test", import.met
 test("a video added in fast mode runs without a model and is named apart", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800 });
   await app.dropFiles("root", [`file://${dir}/quick.mp4`]);
+  await app.waitFor("model");
+  await app.press("model");
   await app.press("model-fast");
   await app.press("ask-x4");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("完成 ·")), { timeout: 60_000 });
@@ -17,6 +19,8 @@ test("a video added in fast mode runs without a model and is named apart", async
 test("files added together are each shrunk to a size of their own", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800 });
   await app.dropFiles("root", ["wide", "tall"].map((name) => `file://${dir}/${name}.mp4`));
+  await app.waitFor("model");
+  await app.press("model");
   await app.press("model-fast");
   await app.clear("shrink-to-field-0");
   await app.type("shrink-to-field-0", "300");
@@ -35,6 +39,8 @@ test("files added together are each shrunk to a size of their own", async () => 
 test("a video added in balanced mode runs without weights and is named apart", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800 });
   await app.dropFiles("root", [`file://${dir}/quick.mp4`]);
+  await app.waitFor("model");
+  await app.press("model");
   await app.press("model-balanced");
   await app.press("ask-x2");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("完成 ·")), { timeout: 60_000 });

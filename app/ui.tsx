@@ -232,13 +232,33 @@ export function Segmented<T extends string | number>(props: {
   );
 }
 
-/** A pop-up button as the system's forms show it: the value and a pair of chevrons, no bezel until the pointer is over it. */
+/** A pop-up button as the system's forms show it: the value and a pair of chevrons, no bezel until
+ * the pointer is over it. Items with `details` list them under their titles, a paragraph each. */
 export function Dropdown<T extends string>(props: {
   id: string;
-  items: () => { value: T; title: string }[];
+  items: () => { value: T; title: string; details?: string[] }[];
   value: () => T;
   onChange: (value: T) => void;
 }) {
+  const popup = "rounded-[10px] border border-border bg-popover p-[5px] shadow-lg";
+  const row = "rounded-md px-2.5 py-1 text-[13px] text-popover-foreground focus:bg-primary focus:text-primary-foreground";
+  const look = untracked(props.items).some((i) => i.details)
+    ? {
+        // The popup is only as wide as the titles unless told, and over the trigger it ignores `align`.
+        popupClass: `${popup} w-[320px]`,
+        itemClass: `group ${row}`,
+        align: "end" as const,
+        cover: false,
+        renderItem: (item: { value: string; title: string }) => (
+          <View testID={`${props.id}-${item.value}`} class="gap-0.5 py-1">
+            <Text class="text-[13px] text-popover-foreground group-focus:text-primary-foreground group-selected:font-semibold">{item.title}</Text>
+            {props.items().find((i) => i.value === item.value)?.details?.map((detail) => (
+              <Text class="text-[11px] leading-4 text-muted-foreground group-focus:text-primary-foreground">{detail}</Text>
+            ))}
+          </View>
+        ),
+      }
+    : { popupClass: popup, itemClass: `${row} selected:font-semibold` };
   return (
     <Select
       testID={props.id}
@@ -251,8 +271,7 @@ export function Dropdown<T extends string>(props: {
           <Icon name="chevrons" size={13} />
         </View>
       }
-      popupClass="rounded-[10px] border border-border bg-popover p-[5px] shadow-lg"
-      itemClass="rounded-md px-2.5 py-1 text-[13px] text-popover-foreground focus:bg-primary focus:text-primary-foreground selected:font-semibold"
+      {...look}
     />
   );
 }

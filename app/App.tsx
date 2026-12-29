@@ -6,7 +6,7 @@ import process from "process";
 import { createCompare, fileUrl } from "./Compare";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
-import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar, Prompt, ask } from "./ui";
+import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Dropdown, Bar, Prompt, ask } from "./ui";
 import { models, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
@@ -166,18 +166,20 @@ function ShrinkEach(props: { files: Shrinkable[]; changed: Signal<Shrinkable | n
 
 /** RelayVSR, or macOS's own super resolution: faster, with less detail. */
 function ModelChoice(props: { model: () => ModelKind; onChange: (model: ModelKind) => void }) {
+  const items = () =>
+    (["relayvsr", "balanced", "fast"] as const).map((value) => ({
+      value,
+      title: t(`add.model.${value}`),
+      details: [t(`add.modelDetail.${value}`), t(`add.modelCost.${value}`)],
+    }));
   return (
-    <View class="gap-1.5">
+    <View class="gap-1">
       <View class="flex-row items-center">
         <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.model")}</Text>
-        <Segmented
-          id="model"
-          options={(["relayvsr", "balanced", "fast"] as const).map((value) => ({ value, label: t(`add.model.${value}`) }))}
-          value={props.model}
-          onChange={props.onChange}
-        />
+        <Dropdown id="model" items={items} value={props.model} onChange={props.onChange} />
       </View>
       <Text class="text-[11px] leading-4 text-muted-foreground">{t(`add.modelDetail.${props.model()}`)}</Text>
+      <Text class="text-[11px] leading-4 text-muted-foreground">{t(`add.modelCost.${props.model()}`)}</Text>
     </View>
   );
 }
