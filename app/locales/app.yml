@@ -48,6 +48,21 @@ add.scaleTitle:
 add.scaleBodyMany:
   en: "%{count} files"
   zh-Hant: "%{count} 個檔案"
+add.model:
+  en: "Mode"
+  zh-Hant: "模式"
+add.model.relayvsr:
+  en: "Best Quality"
+  zh-Hant: "最佳畫質"
+add.model.fast:
+  en: "Fast"
+  zh-Hant: "快速"
+add.modelDetail.relayvsr:
+  en: "RelayVSR restores the most detail, and takes the longest."
+  zh-Hant: "RelayVSR 補回最多細節，花的時間也最長。"
+add.modelDetail.fast:
+  en: "macOS's own super resolution: many times faster, with softer detail and nothing to download."
+  zh-Hant: "macOS 內建超解析，快很多倍但細節較少，免下載。"
 add.shrinkTo:
   en: "Shrink first to"
   zh-Hant: "先縮小到"
@@ -346,8 +361,8 @@ settings.decoderDetail:
   en: "How the input video is read"
   zh-Hant: "讀取原始影片的方式"
 settings.outputFooter:
-  en: "Results are saved beside the original with .x2 or .x4 added, keeping the original audio."
-  zh-Hant: "輸出存放在原檔旁，檔名加上 .x2 或 .x4，並保留原本的音訊。"
+  en: "Results are saved beside the original with .x2 or .x4 added (and .fast in fast mode), keeping the original audio."
+  zh-Hant: "輸出存放在原檔旁，檔名加上 .x2 或 .x4，快速模式再加上 .fast，並保留原本的音訊。"
 toolbar.add:
   en: "Add"
   zh-Hant: "加入"

@@ -6,6 +6,7 @@
 pub mod checkpoint;
 pub mod config;
 pub mod error;
+pub mod fast;
 pub mod flash;
 pub mod int8;
 pub mod kernels;

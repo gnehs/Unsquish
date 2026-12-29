@@ -14,6 +14,9 @@ at ×2. The PyTorch MPS version took 240 s at ×4. M1 to M4 have no neural accel
 a slower path: on the same M5 Pro it takes 153 s at ×4 and 35 s at ×2, and needs 4 GB more
 memory. It has not been measured on an M1 to M4 itself.
 
+A fast mode uses macOS's own super resolution instead of RelayVSR. It takes about 2.4 s at ×4 and
+0.7 s at ×2 on the same clip, with softer detail, and needs no model download.
+
 ## Install
 
 ```bash

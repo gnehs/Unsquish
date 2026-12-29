@@ -7,10 +7,13 @@ import { weightsDir, models, modelOf } from "./weights";
 import { command } from "./tools";
 
 export type Scale = 2 | 4;
+/** What upscales: RelayVSR, or macOS's own super resolution, which needs no download. */
+export type ModelKind = "relayvsr" | "fast";
 export type Encoder = "hevc-videotoolbox" | "h264-videotoolbox" | "x264";
 export type Decoder = "videotoolbox" | "software";
 
 export interface Options {
+  model: ModelKind;
   scale: Scale;
   encoder: Encoder;
   decoder: Decoder;
@@ -100,11 +103,14 @@ export interface Job {
 
 const previewRoot = `${process.cacheDir}/previews`;
 
+type Rates = Record<ModelKind, Record<Scale, number>>;
+
 /** Seconds per output frame per input megapixel on each model, from the 540p demo: 1.17 s
- * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one. */
-const defaultRates: Record<number, number> = { 4: 1.1, 2: 0.25 };
-/** Seconds to start the process and load both models. */
-const startupSeconds = 12;
+ * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one, 0.03 and 0.008 s on the
+ * fast one. */
+const defaultRates: Rates = { relayvsr: { 4: 1.1, 2: 0.25 }, fast: { 4: 0.06, 2: 0.016 } };
+/** Seconds to start the process and load the models. */
+const startupSeconds: Record<ModelKind, number> = { relayvsr: 12, fast: 1 };
 
 export const jobs = signal<Job[]>([]);
 /** Seconds per frame per input megapixel on each model, learned from the jobs run so far. */
@@ -133,12 +139,12 @@ function megapixels(job: Job) {
 }
 
 /** Seconds per input megapixel for one image on each model, from 1920x1080 and 2560x1440 runs. */
-const imageRates: Record<number, number> = { 4: 8.5, 2: 2 };
+const imageRates: Rates = { relayvsr: { 4: 8.5, 2: 2 }, fast: defaultRates.fast };
 
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {
-  const scale = job.options.scale;
-  return (job.info.image ? imageRates[scale] : job.info.frames * rates()[scale]) * megapixels(job);
+  const { model, scale } = job.options;
+  return (job.info.image ? imageRates[model][scale] : job.info.frames * rates()[model][scale]) * megapixels(job);
 }
 
 /** Seconds per tile so far, counting the model's loading in the first. */
@@ -168,16 +174,17 @@ export function progress(job: Job, at: number) {
 /** Seconds left for a job: the process's own estimate while it runs, otherwise the learned rate. */
 export function remaining(job: Job, at: number): number {
   const s = job.state;
+  const startup = startupSeconds[job.options.model];
   switch (s.kind) {
     case "queued":
-      return startupSeconds + frameSeconds(job);
+      return startup + frameSeconds(job);
     case "loading":
-      if (!job.info.image) return Math.max(0, startupSeconds - (at - s.startedAt) / 1000) + frameSeconds(job);
+      if (!job.info.image) return Math.max(0, startup - (at - s.startedAt) / 1000) + frameSeconds(job);
       if (s.tiles && s.tiles.done > 0) {
         const left = (s.tiles.total - s.tiles.done) * tileSeconds(s.startedAt, s.tiles);
         return Math.max(0, left - (at - s.tiles.at) / 1000);
       }
-      return Math.max(0, startupSeconds + frameSeconds(job) - (at - s.startedAt) / 1000);
+      return Math.max(0, startup + frameSeconds(job) - (at - s.startedAt) / 1000);
     case "running":
       return Math.max(0, s.eta - (at - s.etaAt) / 1000);
     default:
@@ -206,8 +213,9 @@ function dirname(path: string) {
 /** Beside the input: an MP4 for a video; for an image a JPEG if it was one, otherwise a PNG,
  * which keeps transparency and is a format ffmpeg can write for HEIC and the rest. */
 function outputPath(input: string, options: Options) {
+  // Named apart, so a fast run never replaces RelayVSR's result.
   const type = !isImage(input) ? "mp4" : ["jpg", "jpeg"].includes(extension(input)) ? "jpg" : "png";
-  const path = (name: string) => `${dirname(input)}/${name}.x${options.scale}.${type}`;
+  const path = (name: string) => `${dirname(input)}/${name}.x${options.scale}${options.model === "fast" ? ".fast" : ""}.${type}`;
   // photo.heic and photo.png would both write photo.x4.png: keep the source's extension in the name.
   const taken = jobs().some((j) => j.input !== input && j.output === path(stem(input)));
   return path(taken ? `${stem(input)}.${extension(input)}` : stem(input));
@@ -321,10 +329,15 @@ async function clearPreviews(id: string, keepThumbnail = false) {
 
 models.forEach((model) => model.onReady(pump));
 
+/** Whether what `options` upscale with is on this Mac. */
+export function modelReady({ model, scale }: Options) {
+  return model === "fast" || modelOf(scale).state().kind === "ready";
+}
+
 /** Start the next queued job whose model is there, when nothing runs. */
 function pump() {
   if (child) return;
-  const job = jobs().find((j) => j.state.kind === "queued" && modelOf(j.options.scale).state().kind === "ready");
+  const job = jobs().find((j) => j.state.kind === "queued" && modelReady(j.options));
   if (job) start(job);
 }
 
@@ -339,6 +352,7 @@ async function start(job: Job) {
   const args = [
     job.input, job.output,
     "--scale", String(job.options.scale),
+    "--model", job.options.model,
     "--encoder", job.options.encoder,
     "--decoder", job.options.decoder,
     "--progress", "json",
@@ -374,7 +388,10 @@ async function start(job: Job) {
         const total = event.total ?? job.info.frames;
         const learned = event.seconds_per_frame / megapixels(job);
         // The first window includes Wan's warm-up; learn once the rate has settled.
-        if (event.done >= 32 && !job.info.image) rates.update((r) => ({ ...r, [job.options.scale]: learned }));
+        if (event.done >= 32 && !job.info.image) {
+          const { model, scale } = job.options;
+          rates.update((r) => ({ ...r, [model]: { ...r[model], [scale]: learned } }));
+        }
         update(job.id, () => ({
           state: {
             kind: "running", startedAt, done: event.done, total,

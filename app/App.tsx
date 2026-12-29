@@ -7,12 +7,12 @@ import { createCompare, fileUrl } from "./Compare";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
 import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Bar, Prompt, ask } from "./ui";
-import { models, modelOf, type Model } from "./weights";
+import { models, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
 import appIcon from "./icon/AppIcon.png";
 import {
-  jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize, shrink,
-  type Job, type Scale, type Probed,
+  jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize, shrink, modelReady,
+  type Job, type ModelKind, type Options, type Scale, type Probed,
 } from "./queue";
 
 const selectedId = signal<string | null>(null);
@@ -103,27 +103,52 @@ function ShrinkTo(props: { media: Probed[]; largest: number; side: () => number 
   );
 }
 
-/** Asks which scale `media` are added at, and what to shrink them to first when they are large
+/** RelayVSR, or macOS's own super resolution: many times faster, with less detail. */
+function ModelChoice(props: { model: () => ModelKind; onChange: (model: ModelKind) => void }) {
+  return (
+    <View class="gap-1.5">
+      <View class="flex-row items-center">
+        <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.model")}</Text>
+        <Segmented
+          id="model"
+          options={(["relayvsr", "fast"] as const).map((value) => ({ value, label: t(`add.model.${value}`) }))}
+          value={props.model}
+          onChange={props.onChange}
+        />
+      </View>
+      <Text class="text-[11px] leading-4 text-muted-foreground">{t(`add.modelDetail.${props.model()}`)}</Text>
+    </View>
+  );
+}
+
+/** Asks which model and scale `media` are added at, and what to shrink them to first when they are large
  * enough to; the last choices are preselected. */
-async function chooseScale(media: Probed[]): Promise<{ scale: Scale; shrinkTo: number | null } | null> {
+async function chooseScale(media: Probed[]): Promise<Pick<Options, "model" | "scale" | "shrinkTo"> | null> {
   const largest = Math.max(...media.map((m) => Math.min(m.info.width, m.info.height)));
   const last = defaults().shrinkTo;
   const start = Math.min(last ?? largest, largest);
   const side = signal<number | null>(start);
+  const model = signal<ModelKind>(defaults().model);
   const id = await ask({
     title: t("add.scaleTitle"),
     description: media.length === 1 ? fileName(media[0].input) : t("add.scaleBodyMany", { count: String(media.length) }),
-    body: largest > smallestSide ? () => <ShrinkTo media={media} largest={largest} side={side} onChange={(value) => side.set(value)} /> : undefined,
+    body: () => (
+      <View class="gap-4">
+        <ModelChoice model={model} onChange={(value) => model.set(value)} />
+        {largest > smallestSide ? <ShrinkTo media={media} largest={largest} side={side} onChange={(value) => side.set(value)} /> : null}
+      </View>
+    ),
     cancel: t("add.cancel"),
     actions: ([2, 4] as const).map((scale) => ({ id: `x${scale}`, label: `×${scale}`, variant: defaults().scale === scale ? "primary" : "secondary" })),
   });
-  const scale = id === "x2" ? 2 : id === "x4" ? 4 : null;
+  const scale: Scale | null = id === "x2" ? 2 : id === "x4" ? 4 : null;
   if (!scale) return null;
+  const choice = { model: untracked(model), scale };
   const chosen = untracked(side);
   // Left alone, a last choice too large to shrink these files stays the default for larger ones.
-  if (chosen === start) return { scale, shrinkTo: last };
+  if (chosen === start) return { ...choice, shrinkTo: last };
   // The field reports what is typed before holding it to its range.
-  return { scale, shrinkTo: chosen !== null && chosen < largest ? Math.max(Math.round(chosen), smallestSide) : null };
+  return { ...choice, shrinkTo: chosen !== null && chosen < largest ? Math.max(Math.round(chosen), smallestSide) : null };
 }
 
 async function addPaths(paths: string[]) {
@@ -166,7 +191,7 @@ function status(job: Job, at: number) {
   const s = job.state;
   switch (s.kind) {
     case "queued":
-      return modelOf(job.options.scale).state().kind === "ready"
+      return modelReady(job.options)
         ? t("job.queued", { time: duration(remaining(job, at)) })
         : t("job.waitingModel", { scale: String(job.options.scale) });
     case "loading":
@@ -239,7 +264,7 @@ function JobRow(props: { job: () => Job }) {
             <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
               {fileName(job().input)}
             </Text>
-            <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{`×${job().options.scale}`}</Text>
+            <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{job().options.model === "fast" ? `${t("add.model.fast")} ×${job().options.scale}` : `×${job().options.scale}`}</Text>
           </View>
           <Text class={`text-[11px] tabular-nums line-clamp-1 ${kind() === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
             {status(job(), now())}
@@ -322,7 +347,10 @@ function ModelCard(props: { model: Model }) {
 }
 
 /** Scales new tasks take or queued tasks wait on. */
-const neededScales = computed(() => new Set<number>([defaults().scale, ...jobs().filter((j) => j.state.kind === "queued").map((j) => j.options.scale)]));
+const neededScales = computed(() => {
+  const options = [defaults(), ...jobs().filter((j) => j.state.kind === "queued").map((j) => j.options)];
+  return new Set<number>(options.filter((o) => o.model === "relayvsr").map((o) => o.scale));
+});
 
 function Sidebar() {
   const finished = () => jobs().filter((j) => j.state.kind === "done" || j.state.kind === "failed" || j.state.kind === "cancelled").length;
@@ -454,11 +482,16 @@ function Content() {
   );
 }
 
+/** What the upscaled side of a comparison is called. */
+function modelName(job: Job) {
+  return job.options.model === "fast" ? t("add.model.fast") : "RelayVSR";
+}
+
 /** The latest before/after preview the CLI wrote. */
 function Live() {
   const job = () => selected()!;
   const hasPreview = computed(() => job().preview !== null);
-  const compare = createCompare({ input: () => job().preview!.input, output: () => job().preview!.output, aspect: () => job().info.width / job().info.height });
+  const compare = createCompare({ input: () => job().preview!.input, output: () => job().preview!.output, aspect: () => job().info.width / job().info.height, label: () => modelName(job()) });
   return (
     <>
       <Toolbar>{hasPreview() ? <compare.Tools /> : null}</Toolbar>
@@ -505,6 +538,7 @@ function Finished() {
     input: () => (job.info.image ? job.input : job.preview!.input),
     output: () => (job.info.image ? job.output : job.preview!.output),
     aspect: () => job.info.width / job.info.height,
+    label: () => modelName(job),
     // The finished view's own controls share the toolbar, so the modes give up their labels sooner.
     narrow: () => windowSize().width < 1400,
   });

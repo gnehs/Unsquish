@@ -78,6 +78,7 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 | Option | Meaning |
 |---|---|
 | `--scale 2\|4` | Output size, and the model that makes it: 2 runs the native 2x model and fails if its files are not in the weights folder. Default 4. |
+| `--model relayvsr\|fast` | What upscales: RelayVSR (default), or macOS's own super resolution, see [Fast model](#fast-model). |
 | `--encoder x264\|h264-videotoolbox\|hevc-videotoolbox` | libx264 at CRF 18 (default), or Apple's hardware encoders at constant quality 75. On the 540p demo's 4K output HEVC at quality 75 is 49 dB from the frames against 51 dB for x264, at two thirds of the size. |
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
 | `--upscale-every-frame` | Run the models on every frame of a still shot, rather than repeating one upscaled frame. |
@@ -99,6 +100,21 @@ A still shot, such as a title card held for a few seconds, is upscaled once. Whe
 Black bars around the picture, as a widescreen film letterboxed in 16:9 or a 4:3 clip pillarboxed in it carries, are left out of the models' work. Before the models load, 24 frames sampled across the video mark every row and column holding a channel above 24; the picture is the rectangle around them, 8 pixels wider on each side, past the encoder's ringing at the edge, and starting on a multiple of 16 so the models sample it on the same grid as the whole frame. The models upscale that rectangle, and the bars around it get their own mean colour. A frame whose bars hold more than black, such as a subtitle the samples missed, gets them upscaled bilinearly instead, with a `warning` event (`"code": "bars_lit"`) for the first. With `--progress json` the `start` event gives the rectangle as `picture`, or `null` when the bars, if any, would save less than 5% of the frame. On the 540p demo letterboxed to 2.39:1 (a 960x432 picture) the 4x model takes 42.8 and 45.0 s against 55.2 and 55.8 s for the whole frame, and pillarboxed to 4:3 (736x540) 41.5 s against 55.7 s; peak GPU memory falls from 18.9 to about 16 GiB. The picture comes out 37.4 and 37.6 dB from the whole frame's upscale, as far as a different seed puts it (37.8 and 37.9 dB), since Wan draws noise of the picture's size. `--upscale-black-bars` runs the models on the whole frame.
 
 Unlike `inference/`, a run cannot yet resume from segments after an interruption.
+
+## Fast model
+
+`--model fast` replaces RelayVSR with VideoToolbox's low-latency super resolution (`src/fast.rs`), which comes with macOS and needs no weights. Reading, writing, audio, black bars, previews and `--shrink-to` work the same; `--seed`, `--tiles`, `--weights` and `--upscale-every-frame` do nothing. Each frame is upscaled on its own, cut in overlapping tiles when it is larger than the scaler takes.
+
+On an M5 Pro, the 80-frame 540p demo with VideoToolbox decoding and HEVC encoding takes 2.3 to 2.4 s at 4x and 0.6 to 0.7 s at 2x (three runs each), and 3.7 to 3.8 s and 0.9 to 1.0 s with x264. Scaled to 1080p, it takes 9.3 s at 4x and 2.1 s at 2x (one run each).
+
+It is sharper than Lanczos but softer than RelayVSR in texture, and not closer to the source than either. With a 960x528 crop of the demo downscaled and upscaled back, PSNR from the original is:
+
+| | Lanczos | Fast | RelayVSR |
+|---|---|---|---|
+| 2x | 41.9 dB | 34.6 dB | 32.8 dB |
+| 4x | 31.5 dB | 31.1 dB | 31.5 dB |
+
+At 4x it runs one 4x pass rather than two 2x passes: two were 27.6 dB from the original at 240x132 input, with false outlines.
 
 ## Upscaling an image
 

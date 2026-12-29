@@ -12,3 +12,6 @@ mlx-sys = { version = "=0.7.0", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[build-dependencies]
+cc = "1"

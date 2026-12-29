@@ -3,6 +3,9 @@
 //!     relayvsr <input> <output.mp4> [options]
 //!     relayvsr <input.jpg> <output.png> [options]
 //!
+//! `--model fast` upscales with macOS's own super resolution instead, many times faster and
+//! with less detail.
+//!
 //! An image is a one-frame stream: its own Wan keyframe conditions both ends of the Flash
 //! window that decodes it.
 //!
@@ -19,6 +22,7 @@ use std::time::Instant;
 
 use mlx_rs::Dtype;
 use relayvsr::checkpoint::Checkpoint;
+use relayvsr::fast::FastUpscaler;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::int8::neural_accelerators;
 use relayvsr::letterbox::{Composed, Crop};
@@ -28,7 +32,7 @@ use relayvsr::video::{is_image, probe, read_image, sample_frames, AudioSource, D
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
-const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
+const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--model relayvsr|fast] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
 [--upscale-every-frame] [--upscale-black-bars] [--tiles COLSxROWS] [--shrink-to N] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
@@ -36,6 +40,18 @@ const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--encod
 const PREVIEW_SIZE: usize = 3840;
 /// Frames the time estimate averages over, about two keyframe windows.
 const RATE_WINDOW: usize = 32;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelKind {
+    RelayVsr,
+    Fast,
+}
+
+/// What upscales the frames, loaded.
+enum Model {
+    RelayVsr(Box<(WanModel, FlashModel)>),
+    Fast(FastUpscaler),
+}
 
 struct Args {
     input: PathBuf,
@@ -46,6 +62,7 @@ struct Args {
     max_frames: Option<usize>,
     /// Output size over input size, and the model that makes it: each scale has its own.
     scale: usize,
+    model: ModelKind,
     encoder: Encoder,
     decoder: Decoder,
     /// Run the models on every frame of a still shot rather than repeating one upscaled frame.
@@ -71,6 +88,7 @@ fn parse_args() -> Result<Args, String> {
         start_frame: 0,
         max_frames: None,
         scale: 4,
+        model: ModelKind::RelayVsr,
         encoder: Encoder::X264,
         decoder: Decoder::Software,
         every_frame: false,
@@ -94,6 +112,13 @@ fn parse_args() -> Result<Args, String> {
                 scale @ (2 | 4) => args.scale = scale as usize,
                 _ => return Err("--scale must be 2 or 4".into()),
             },
+            "--model" => {
+                args.model = match value("--model")?.as_str() {
+                    "relayvsr" => ModelKind::RelayVsr,
+                    "fast" => ModelKind::Fast,
+                    other => return Err(format!("unknown model {other}")),
+                }
+            }
             "--encoder" => args.encoder = value("--encoder")?.parse()?,
             "--decoder" => args.decoder = value("--decoder")?.parse()?,
             "--upscale-every-frame" => args.every_frame = true,
@@ -369,11 +394,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     // `wan_x2.safetensors` and `flash_x2.safetensors` (2x). Each scale runs only its own model.
     let suffix = if scale == 2 { "_x2" } else { "" };
     let [wan_path, flash_path] = ["wan", "flash"].map(|name| args.weights.join(format!("{name}{suffix}.safetensors")));
-    if let Some(missing) = [&wan_path, &flash_path].into_iter().find(|path| !path.exists()) {
+    let missing = [&wan_path, &flash_path].into_iter().find(|path| !path.exists());
+    if let (ModelKind::RelayVsr, Some(missing)) = (args.model, missing) {
         return Err(format!("the {scale}x model is not installed: {} is missing", missing.display()).into());
     }
     let grid = match &image {
-        Some(_) => {
+        Some(_) if args.model == ModelKind::RelayVsr => {
             let (grid, tight) = plan_tiles(scale, info.width, info.height, args.tiles)?;
             if let Some(MemoryTight { needed_gb, installed_gb }) = tight {
                 reporter.event(
@@ -383,7 +409,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             }
             Some(grid)
         }
-        None => None,
+        _ => None,
     };
     let crop = match (&image, total) {
         (None, Some(frames)) if !args.black_bars => {
@@ -418,8 +444,13 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             format!("{}x{} at {} fps, {} frames{picture}{tiles}", info.width, info.height, info.frame_rate, total.map_or("?".into(), |n| n.to_string()))
         },
     );
-    let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
-    let flash = FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?;
+    let model = match args.model {
+        ModelKind::RelayVsr => {
+            let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
+            Model::RelayVsr(Box::new((wan, FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?)))
+        }
+        ModelKind::Fast => Model::Fast(FastUpscaler::new(crop.width, crop.height, scale)?),
+    };
 
     let size = (scale * info.width, scale * info.height);
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
@@ -502,28 +533,45 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         );
         Ok(())
     };
-    match grid {
-        Some(grid) => {
-            let picture = frames.next().expect("an image is one frame")?;
-            let rgb = tile::upscale(&wan, &flash, grid, args.seed, &picture, |done| {
-                let total = grid.count();
-                if total > 1 {
-                    reporter.event(json!({"event": "tile", "done": done, "total": total}), || format!("tile {done} of {total}"));
-                }
-            })?;
-            emit(Upscaled { index: 0, rgb, repeated: false })?;
+    match model {
+        Model::Fast(mut upscaler) => {
+            for (index, frame) in frames.enumerate() {
+                emit(Upscaled { index, rgb: upscaler.upscale(&frame?)?, repeated: false })?;
+            }
         }
-        None => {
-            Upscaler::new(&wan, &flash, crop.height, crop.width, args.seed)?.reuse_still(!args.every_frame).run(frames, emit)?;
+        Model::RelayVsr(models) => {
+            let (wan, flash) = &*models;
+            match grid {
+                Some(grid) => {
+                    let picture = frames.next().expect("an image is one frame")?;
+                    let rgb = tile::upscale(wan, flash, grid, args.seed, &picture, |done| {
+                        let total = grid.count();
+                        if total > 1 {
+                            reporter.event(json!({"event": "tile", "done": done, "total": total}), || format!("tile {done} of {total}"));
+                        }
+                    })?;
+                    emit(Upscaled { index: 0, rgb, repeated: false })?;
+                }
+                None => {
+                    Upscaler::new(wan, flash, crop.height, crop.width, args.seed)?.reuse_still(!args.every_frame).run(frames, emit)?;
+                }
+            }
         }
     }
     writer.finish()?;
     let elapsed = started.elapsed().as_secs_f64();
-    let peak = mlx_rs::memory::peak_memory()? as f64 / (1u64 << 30) as f64;
+    // MLX's memory; the fast model does not use MLX.
+    let peak = match args.model {
+        ModelKind::RelayVsr => Some(mlx_rs::memory::peak_memory()? as f64 / (1u64 << 30) as f64),
+        ModelKind::Fast => None,
+    };
     let count = done;
     reporter.event(
         json!({"event": "done", "output": args.output, "frames": count, "elapsed": elapsed, "peak_memory_gib": peak}),
-        || format!("{count} frames in {elapsed:.1} s ({:.2} s per frame), peak GPU memory {peak:.1} GiB", elapsed / count.max(1) as f64),
+        || {
+            let memory = peak.map_or(String::new(), |peak| format!(", peak GPU memory {peak:.1} GiB"));
+            format!("{count} frames in {elapsed:.1} s ({:.2} s per frame){memory}", elapsed / count.max(1) as f64)
+        },
     );
     Ok(())
 }

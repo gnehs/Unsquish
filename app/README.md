@@ -20,10 +20,13 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   views chosen in the toolbar: 分割畫面 (side by side, zoomed together) and 左右拉 (drag the
   divider across one image). A finished task plays its video, or shows its last frame, with buttons in the toolbar to show the result in Finder and to open it. A finished image
   opens in the same views against its source, at full size.
-- **Adding files** asks the scale, and a size to shrink larger inputs to before upscaling them: any
+- **Fast mode**, chosen when adding files, upscales with macOS's own super resolution instead of
+  RelayVSR: many times faster, with softer detail, and with no model to download. Its results are
+  named `<name>.x4.fast.mp4`, so they never replace RelayVSR's.
+- **Adding files** asks the mode, the scale, and a size to shrink larger inputs to before upscaling them: any
   shorter side from 180 pixels up to the largest input's, on a slider or typed, with the sizes that
   come out under it. A 1080p video shrunk to 720 comes out 2560×1440 at x2. The slider's right end
-  shrinks nothing. Both start from the last choice, and the task's details show the size it is
+  shrinks nothing. All start from the last choice, and the task's details show the size it is
   shrunk to.
 - **Settings** (⌘,), a panel over the main window, as are its questions and the scale asked when
   adding files. General sets the language (system, 繁體中文 or English) and the appearance
@@ -86,6 +89,8 @@ weights folder in `UNSQUISH_WEIGHTS`.
 ```bash
 scripts/batch-test.sh
 ```
+
+It runs a clip in fast mode first; `scripts/batch-test.sh fast` runs only that, without any model.
 
 ## Packaging and releases
 

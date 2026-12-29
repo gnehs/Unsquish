@@ -52,9 +52,9 @@ function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; 
  * Before and after of one frame, zoomed by pinching, double-clicking or the mouse wheel and moved
  * by dragging: side by side (the two panes zoom and pan together), or as one image split by a
  * line dragged left and right.
- * `Stage` is the canvas, `Tools` its controls, for the toolbar.
+ * `label` names the output's side. `Stage` is the canvas, `Tools` its controls, for the toolbar.
  */
-export function createCompare(props: { input: () => string; output: () => string; aspect: () => number; narrow?: () => boolean }) {
+export function createCompare(props: { input: () => string; output: () => string; aspect: () => number; label: () => string; narrow?: () => boolean }) {
   const size = signal({ width: 0, height: 0 });
   // The job behind `props.aspect` changes at every progress event; its aspect does not.
   const aspect = computed(() => props.aspect());
@@ -212,7 +212,7 @@ export function createCompare(props: { input: () => string; output: () => string
       <View class="w-px bg-border" />
       <View class="flex-1">
         <Pane index={1}>{(box) => frame(box, props.output)}</Pane>
-        <Badge text="RelayVSR" side="left" accent box={box} />
+        <Badge text={props.label()} side="left" accent box={box} />
       </View>
     </View>
   );
@@ -270,7 +270,7 @@ export function createCompare(props: { input: () => string; output: () => string
           }}
         </Pane>
         <Badge text={t("compare.original")} side="left" box={box} />
-        <Badge text="RelayVSR" side="right" accent box={box} />
+        <Badge text={props.label()} side="right" accent box={box} />
       </View>
     );
   };
