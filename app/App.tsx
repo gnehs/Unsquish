@@ -1,4 +1,4 @@
-import { mount, signal, computed, untracked, effect, token, windowSize, View, Text, Image, Scroll, Video, type JSX } from "nsh";
+import { mount, signal, computed, untracked, effect, token, windowSize, type Signal, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Dialog, NumberInput, Slider } from "nsh/base";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
@@ -12,7 +12,7 @@ import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences
 import appIcon from "./icon/AppIcon.png";
 import {
   jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize, shrink, modelReady,
-  type Job, type ModelKind, type Options, type Scale, type Probed,
+  type Job, type ModelKind, type Scale, type Probed, type Task,
 } from "./queue";
 
 const selectedId = signal<string | null>(null);
@@ -53,52 +53,113 @@ function fps(secondsPerFrame: number) {
 /** The smallest shorter side the dialog shrinks to. */
 const smallestSide = 180;
 
-/** The size to shrink to before upscaling, by the shorter side: a slider for the round sizes and a
- * field for any other. `largest`, the slider's end, shrinks nothing. */
-function ShrinkTo(props: { media: Probed[]; largest: number; side: () => number | null; onChange: (side: number | null) => void }) {
+/** One added file and the shorter side it is shrunk to before upscaling: its own, `largest`,
+ * shrinks nothing. The field is empty (`null`) while it is being typed in. */
+interface Shrinkable extends Probed {
+  largest: number;
+  side: Signal<number | null>;
+}
+
+function shrinkable(media: Probed): Shrinkable {
+  const largest = Math.min(media.info.width, media.info.height);
+  return { ...media, largest, side: signal<number | null>(Math.min(defaults().shrinkTo ?? largest, largest)) };
+}
+
+/** The side to shrink `file` to, or `null` for none. The field reports what is typed before
+ * holding it to its range. */
+function chosenSide(file: Shrinkable) {
+  const side = file.side();
+  return side !== null && side < file.largest ? Math.max(Math.round(side), smallestSide) : null;
+}
+
+/** A file's size to shrink to: a slider for the round sizes and a field for any other, up to its
+ * own resolution. `name` heads it when several files are added. */
+function ShrinkTo(props: { file: Shrinkable; index: number; name?: string; onChange: (side: number | null) => void; onApplyToAll?: () => void }) {
+  const { file } = props;
+  const label = props.name ?? t("add.shrinkTo");
   const result = () => {
-    const side = props.side() ?? props.largest;
-    if (props.media.length > 1) {
-      const count = props.media.filter((m) => Math.min(m.info.width, m.info.height) > side).length;
-      return count ? t("add.shrinkToSome", { count: String(count) }) : t("add.shrinkToOff");
-    }
-    const { width, height } = shrink(props.media[0].info, Math.max(side, smallestSide));
+    const { width, height } = shrink(file.info, chosenSide(file));
     const outputs = [2, 4].map((scale) => `×${scale} ${width * scale}×${height * scale}`).join(" · ");
-    return `${side < props.largest ? `${width}×${height}` : t("add.shrinkToOff")} → ${outputs}`;
+    return `${chosenSide(file) ? `${width}×${height}` : t("add.shrinkToOff")} → ${outputs}`;
   };
   return (
     <View class="gap-1.5">
       <View class="flex-row items-center gap-1.5">
-        <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.shrinkTo")}</Text>
-        <NumberInput
-          testID="shrink-to-field"
-          accessibilityLabel={t("add.shrinkTo")}
-          value={props.side()}
-          min={smallestSide}
-          max={props.largest}
-          placeholder={String(props.largest)}
-          onChange={(e) => props.onChange(e.value)}
-          class="h-6 w-16 flex-row items-center rounded-[6px] border border-input px-2 focus-within:border-ring"
-          inputClass="flex-1 text-right text-[13px] text-popover-foreground"
-          decrementButtonClass="hidden"
-          incrementButtonClass="hidden"
-        />
-        <Text class="text-[13px] text-muted-foreground">p</Text>
+        <Text class="flex-1 text-[13px] text-popover-foreground line-clamp-1">{label}</Text>
+        {file.largest > smallestSide ? (
+          <>
+            <NumberInput
+              testID={`shrink-to-field-${props.index}`}
+              accessibilityLabel={`${t("add.shrinkTo")} ${props.name ?? ""}`.trim()}
+              value={file.side()}
+              min={smallestSide}
+              max={file.largest}
+              placeholder={String(file.largest)}
+              onChange={(e) => props.onChange(e.value)}
+              class="h-6 w-16 flex-row items-center rounded-[6px] border border-input px-2 focus-within:border-ring"
+              inputClass="flex-1 text-right text-[13px] text-popover-foreground"
+              decrementButtonClass="hidden"
+              incrementButtonClass="hidden"
+            />
+            <Text class="text-[13px] text-muted-foreground">p</Text>
+          </>
+        ) : null}
       </View>
-      <Slider
-        testID="shrink-to"
-        accessibilityLabel={t("add.shrinkTo")}
-        value={props.side() ?? props.largest}
-        min={smallestSide}
-        max={props.largest}
-        step={20}
-        onChange={(e) => props.onChange(e.value as number)}
-        trackClass="h-6 justify-center px-2"
-        indicatorClass="h-1 rounded-full bg-track"
-        rangeClass="rounded-full bg-primary"
-        thumbClass="size-4 rounded-full border border-border bg-white shadow-sm focus-visible:border-ring"
-      />
-      <Text testID="shrink-to-result" class="text-[11px] text-muted-foreground">{result()}</Text>
+      {file.largest > smallestSide ? (
+        <Slider
+          testID={`shrink-to-${props.index}`}
+          accessibilityLabel={`${t("add.shrinkTo")} ${props.name ?? ""}`.trim()}
+          value={file.side() ?? file.largest}
+          min={smallestSide}
+          max={file.largest}
+          step={20}
+          onChange={(e) => props.onChange(e.value as number)}
+          trackClass="h-6 justify-center px-2"
+          indicatorClass="h-1 rounded-full bg-track"
+          rangeClass="rounded-full bg-primary"
+          thumbClass="size-4 rounded-full border border-border bg-white shadow-sm focus-visible:border-ring"
+        />
+      ) : null}
+      <View class="flex-row items-center gap-2">
+        <Text testID={`shrink-to-result-${props.index}`} class="flex-1 text-[11px] text-muted-foreground">{result()}</Text>
+        {props.onApplyToAll ? (
+          <Text testID="shrink-to-all" class="text-[11px] text-primary" onPress={props.onApplyToAll}>{t("add.shrinkToAll")}</Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** Each of `files` with its own size to shrink to. The one changed last can hand its size to the rest. */
+function ShrinkEach(props: { files: Shrinkable[]; changed: Signal<Shrinkable | null> }) {
+  const { files, changed } = props;
+  const change = (file: Shrinkable, side: number | null) => {
+    file.side.set(side);
+    changed.set(file);
+  };
+  if (files.length === 1) return files[0].largest > smallestSide ? <ShrinkTo file={files[0]} index={0} onChange={(side) => change(files[0], side)} /> : null;
+  const applyToAll = (from: Shrinkable) => {
+    const side = untracked(() => chosenSide(from));
+    for (const file of files) file.side.set(Math.min(side ?? file.largest, file.largest));
+  };
+  return (
+    <View class="gap-2">
+      <Text class="text-[13px] text-popover-foreground">{t("add.shrinkTo")}</Text>
+      <Scroll class="max-h-[280px] rounded-[10px] bg-grouped">
+        <View class="px-3">
+          {files.map((file, index) => (
+            <View class={`py-2.5 ${index < files.length - 1 ? "border-b border-border" : ""}`}>
+              <ShrinkTo
+                file={file}
+                index={index}
+                name={fileName(file.input)}
+                onChange={(side) => change(file, side)}
+                onApplyToAll={changed() === file ? () => applyToAll(file) : undefined}
+              />
+            </View>
+          ))}
+        </View>
+      </Scroll>
     </View>
   );
 }
@@ -121,13 +182,11 @@ function ModelChoice(props: { model: () => ModelKind; onChange: (model: ModelKin
   );
 }
 
-/** Asks which model and scale `media` are added at, and what to shrink them to first when they are large
- * enough to; the last choices are preselected. */
-async function chooseScale(media: Probed[]): Promise<Pick<Options, "model" | "scale" | "shrinkTo"> | null> {
-  const largest = Math.max(...media.map((m) => Math.min(m.info.width, m.info.height)));
-  const last = defaults().shrinkTo;
-  const start = Math.min(last ?? largest, largest);
-  const side = signal<number | null>(start);
+/** Asks which model and scale `media` are added at, and what to shrink each file to first; the
+ * last choices are preselected and these become the next ones. `null` when cancelled. */
+async function chooseOptions(media: Probed[]): Promise<Task[] | null> {
+  const files = media.map(shrinkable);
+  const changed = signal<Shrinkable | null>(null);
   const model = signal<ModelKind>(defaults().model);
   const id = await ask({
     title: t("add.scaleTitle"),
@@ -135,7 +194,7 @@ async function chooseScale(media: Probed[]): Promise<Pick<Options, "model" | "sc
     body: () => (
       <View class="gap-4">
         <ModelChoice model={model} onChange={(value) => model.set(value)} />
-        {largest > smallestSide ? <ShrinkTo media={media} largest={largest} side={side} onChange={(value) => side.set(value)} /> : null}
+        <ShrinkEach files={files} changed={changed} />
       </View>
     ),
     cancel: t("add.cancel"),
@@ -143,12 +202,12 @@ async function chooseScale(media: Probed[]): Promise<Pick<Options, "model" | "sc
   });
   const scale: Scale | null = id === "x2" ? 2 : id === "x4" ? 4 : null;
   if (!scale) return null;
-  const choice = { model: untracked(model), scale };
-  const chosen = untracked(side);
-  // Left alone, a last choice too large to shrink these files stays the default for larger ones.
-  if (chosen === start) return { ...choice, shrinkTo: last };
-  // The field reports what is typed before holding it to its range.
-  return { ...choice, shrinkTo: chosen !== null && chosen < largest ? Math.max(Math.round(chosen), smallestSide) : null };
+  return untracked(() => {
+    const last = changed();
+    // Left alone, a last choice too large to shrink these files stays the default for larger ones.
+    setDefaults({ model: model(), scale, ...(last ? { shrinkTo: chosenSide(last) } : {}) });
+    return files.map((file) => ({ input: file.input, info: file.info, options: { ...defaults(), shrinkTo: chosenSide(file) } }));
+  });
 }
 
 async function addPaths(paths: string[]) {
@@ -164,10 +223,9 @@ async function addPaths(paths: string[]) {
   const { probed, failed } = await probeAll(media);
   if (failed.length) notice.set(t("notice.unreadable", { files: failed.map(fileName).join(", ") }));
   if (!probed.length) return;
-  const choice = await chooseScale(probed);
-  if (!choice) return;
-  setDefaults(choice);
-  add(probed, defaults());
+  const tasks = await chooseOptions(probed);
+  if (!tasks) return;
+  add(tasks);
   selectedId.set(null);
 }
 

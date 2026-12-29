@@ -6,16 +6,22 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 dir="$root/inference/out/batch-test"
 rm -rf "$dir" && mkdir -p "$dir"
 for name in first second quick; do cp "$root/inference/clips/demo_180p_5s_audio.mp4" "$dir/$name.mp4"; done
+clip() { ffmpeg -v error -i "$root/inference/clips/demo_540p_5s.mp4" -an -frames:v 16 -vf "$2" "$dir/$1.mp4"; }
+clip wide null
+clip tall crop=304:540,scale=360:640
 # The test host has no data directory, so point the app at the weights it downloaded.
 export UNSQUISH_WEIGHTS="$HOME/Library/Application Support/app.unsquish/weights"
 check() {
   got=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,nb_frames -of csv=p=0 "$dir/$1")
   [ "$got" = "$2" ] || { echo "$1: got $got, want $2"; exit 1; }
+  [ "${3:-}" = silent ] && { echo "$1: $got"; return; }
   ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$dir/$1" | grep -q aac || { echo "$1: no audio"; exit 1; }
   echo "$1: $got with audio"
 }
 (cd "$root/app" && nsh test fast.test.tsx --target macos)
 check quick.x4.fast.mp4 hevc,1248,80
+check wide.x2.fast.mp4 hevc,1280,16 silent
+check tall.x2.fast.mp4 hevc,540,16 silent
 [ "${1:-}" = fast ] && exit
 (cd "$root/app" && nsh test batch.test.tsx --target macos)
 check first.x4.mp4 hevc,1248,80

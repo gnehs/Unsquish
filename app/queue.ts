@@ -265,8 +265,11 @@ export async function probeAll(paths: string[]): Promise<{ probed: Probed[]; fai
   return { probed, failed };
 }
 
-export function add(probed: Probed[], options: Options) {
-  for (const { input, info } of probed) {
+/** A file to queue, and how to upscale it. */
+export type Task = Probed & { options: Options };
+
+export function add(tasks: Task[]) {
+  for (const { input, info, options } of tasks) {
     const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null, warning: null };
     jobs.update((list) => [...list, job]);
     thumbnail(job);

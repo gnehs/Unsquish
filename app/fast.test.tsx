@@ -12,3 +12,21 @@ test("a video added in fast mode runs without a model and is named apart", async
   await app.waitFor("text:quick.x4.fast.mp4");
   expect(app.shows("text:快速 ×4")).toBe(true);
 }, 90_000);
+
+test("files added together are each shrunk to a size of their own", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800 });
+  await app.dropFiles("root", ["wide", "tall"].map((name) => `file://${dir}/${name}.mp4`));
+  await app.press("model-fast");
+  await app.clear("shrink-to-field-0");
+  await app.type("shrink-to-field-0", "300");
+  await app.press("shrink-to-all");
+  await app.waitFor("text:300×534 → ×2 600×1068 · ×4 1200×2136");
+  await app.clear("shrink-to-field-0");
+  await app.type("shrink-to-field-0", "360");
+  await app.clear("shrink-to-field-1");
+  await app.type("shrink-to-field-1", "270");
+  await app.waitFor("text:640×360 → ×2 1280×720 · ×4 2560×1440");
+  await app.waitFor("text:270×480 → ×2 540×960 · ×4 1080×1920");
+  await app.press("ask-x2");
+  await app.waitUntil(() => app.texts().filter((t) => t.startsWith("完成 ·")).length === 2, { timeout: 60_000 });
+}, 90_000);

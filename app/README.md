@@ -23,10 +23,11 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
 - **Fast mode**, chosen when adding files, upscales with macOS's own super resolution instead of
   RelayVSR: many times faster, with softer detail, and with no model to download. Its results are
   named `<name>.x4.fast.mp4`, so they never replace RelayVSR's.
-- **Adding files** asks the mode, the scale, and a size to shrink larger inputs to before upscaling them: any
-  shorter side from 180 pixels up to the largest input's, on a slider or typed, with the sizes that
-  come out under it. A 1080p video shrunk to 720 comes out 2560×1440 at x2. The slider's right end
-  shrinks nothing. All start from the last choice, and the task's details show the size it is
+- **Adding files** asks the mode, the scale, and for each file a size to shrink it to before
+  upscaling it: any shorter side from 180 pixels up to the file's own, on a slider or typed, with
+  the sizes that come out under it. A 1080p video shrunk to 720 comes out 2560×1440 at x2. The
+  slider's right end shrinks nothing. Several files are listed, and the one changed last can apply
+  its size to the rest. All start from the last choice, and the task's details show the size it is
   shrunk to.
 - **Settings** (⌘,), a panel over the main window, as are its questions and the scale asked when
   adding files. General sets the language (system, 繁體中文 or English) and the appearance
