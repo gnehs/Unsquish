@@ -15,7 +15,9 @@ a slower path: on the same M5 Pro it takes 153 s at ×4 and 35 s at ×2, and nee
 memory. It has not been measured on an M1 to M4 itself.
 
 A fast mode uses macOS's own super resolution instead of RelayVSR. It takes about 2.4 s at ×4 and
-0.7 s at ×2 on the same clip, with softer detail, and needs no model download.
+0.7 s at ×2 on the same clip, with softer detail, and needs no model download. A balanced mode
+uses macOS's better scaler, with cleaner edges: about 11 s at either scale. macOS downloads its
+model on first use.
 
 ## Install
 

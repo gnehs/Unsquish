@@ -1,8 +1,9 @@
-//! The fast model: VideoToolbox's low-latency super resolution, which comes with macOS, in
-//! place of RelayVSR. It upscales each frame on its own and needs no weights.
+//! The super resolution that comes with macOS, VideoToolbox's, in place of RelayVSR. It has two
+//! scalers: a fast one that upscales each frame on its own, and a slower one of higher quality
+//! that also reads the frame before.
 //!
-//! The scaler takes frames up to a size that depends on the scale (960x540 at 2x and 480x270
-//! at 4x fit), so a larger frame is cut in overlapping tiles.
+//! Each takes frames up to a size (the fast one 960x540 at 2x and 480x270 at 4x, the other
+//! 1920x1080), so a larger frame is cut in overlapping tiles.
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 
@@ -10,16 +11,24 @@ use crate::error::{Error, Result};
 
 /// Input pixels a tile sees past each of its cuts.
 const CONTEXT: usize = 16;
-/// The scaler's smallest side; a smaller frame is padded to it.
+/// The fast scaler's smallest side; a smaller frame is padded to it.
 const MIN_SIDE: usize = 96;
 /// Most tiles along one side, enough for a 16K input at 4x.
 const MAX_TILES: usize = 48;
 
 unsafe extern "C" {
-    fn fast_supports(width: c_int, height: c_int, scale: c_int) -> bool;
-    fn fast_open(width: c_int, height: c_int, scale: c_int, message: *mut c_char, length: usize) -> *mut c_void;
-    fn fast_run(session: *mut c_void, input: *const u8, output: *mut u8, message: *mut c_char, length: usize) -> bool;
-    fn fast_close(session: *mut c_void);
+    fn apple_supports(quality: bool, width: c_int, height: c_int, scale: c_int) -> bool;
+    fn apple_download(
+        width: c_int,
+        height: c_int,
+        progress: extern "C" fn(*mut c_void, f32),
+        context: *mut c_void,
+        message: *mut c_char,
+        length: usize,
+    ) -> bool;
+    fn apple_open(quality: bool, width: c_int, height: c_int, scale: c_int, message: *mut c_char, length: usize) -> *mut c_void;
+    fn apple_run(session: *mut c_void, input: *const u8, output: *mut u8, message: *mut c_char, length: usize) -> bool;
+    fn apple_close(session: *mut c_void);
 }
 
 /// One tile along one side: it reads from `start`, and gives the output for `from..to`.
@@ -48,8 +57,33 @@ fn grid(width: usize, height: usize, supported: impl Fn(usize, usize) -> bool) -
     grids.into_iter().find(|&(cols, rows)| supported(spans(width, cols).0, spans(height, rows).0))
 }
 
-pub struct FastUpscaler {
-    session: *mut c_void,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scaler {
+    /// Low latency: many times real time, softer.
+    Fast,
+    /// Cleaner edges. macOS downloads its model the first time. It only scales 4x, so 2x is
+    /// that shrunk by half.
+    Quality,
+}
+
+/// A VideoToolbox session, closed when dropped.
+struct Session(*mut c_void);
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // SAFETY: opened in `AppleUpscaler::new`, closed once.
+        unsafe { apple_close(self.0) }
+    }
+}
+
+extern "C" fn report<F: FnMut(f32)>(context: *mut c_void, done: f32) {
+    // SAFETY: `AppleUpscaler::new` passes its `F`, which outlives the download.
+    unsafe { (*context.cast::<F>())(done) }
+}
+
+pub struct AppleUpscaler {
+    /// One for every tile, or one per tile for the scaler that reads each tile's last frame.
+    sessions: Vec<Session>,
     scale: usize,
     frame: (usize, usize),
     padded: (usize, usize),
@@ -58,23 +92,33 @@ pub struct FastUpscaler {
     rows: Vec<Span>,
 }
 
-impl FastUpscaler {
-    /// For RGB24 frames of `width` by `height`, upscaled `scale` times.
-    pub fn new(width: usize, height: usize, scale: usize) -> Result<Self> {
+impl AppleUpscaler {
+    /// For RGB24 frames of `width` by `height`, upscaled `scale` times. When macOS has to
+    /// download the scaler's model first, `downloading` hears the share done, 0 to 1.
+    pub fn new<F: FnMut(f32)>(scaler: Scaler, width: usize, height: usize, scale: usize, mut downloading: F) -> Result<Self> {
+        let quality = scaler == Scaler::Quality;
         let pad = |n: usize| n.max(MIN_SIDE).next_multiple_of(2);
         let padded = (pad(width), pad(height));
         // SAFETY: takes plain numbers.
-        let supported = |w: usize, h: usize| unsafe { fast_supports(w as c_int, h as c_int, scale as c_int) };
+        let supported = |w: usize, h: usize| unsafe { apple_supports(quality, w as c_int, h as c_int, scale as c_int) };
         let (cols, rows) = grid(padded.0, padded.1, supported)
             .ok_or_else(|| Error::Gpu(format!("macOS's super resolution cannot upscale {width}x{height} {scale}x on this Mac")))?;
         let ((tile_width, cols), (tile_height, rows)) = (spans(padded.0, cols), spans(padded.1, rows));
         let mut message = [0; 256];
-        // SAFETY: `message` is writable for the length given.
-        let session = unsafe { fast_open(tile_width as c_int, tile_height as c_int, scale as c_int, message.as_mut_ptr(), message.len()) };
-        if session.is_null() {
+        let (w, h) = (tile_width as c_int, tile_height as c_int);
+        // SAFETY: `report` gets the `F` it is made for, and `message` is writable for its length.
+        if quality && !unsafe { apple_download(w, h, report::<F>, (&raw mut downloading).cast(), message.as_mut_ptr(), message.len()) } {
             return Err(failure(&message));
         }
-        Ok(Self { session, scale, frame: (width, height), padded, tile: (tile_width, tile_height), cols, rows })
+        let count = if quality { cols.len() * rows.len() } else { 1 };
+        let sessions = (0..count)
+            .map(|_| {
+                // SAFETY: `message` is writable for the length given.
+                let session = unsafe { apple_open(quality, w, h, scale as c_int, message.as_mut_ptr(), message.len()) };
+                if session.is_null() { Err(failure(&message)) } else { Ok(Session(session)) }
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { sessions, scale, frame: (width, height), padded, tile: (tile_width, tile_height), cols, rows })
     }
 
     /// `frame` upscaled, RGB24 `[scale * height, scale * width, 3]`.
@@ -88,15 +132,17 @@ impl FastUpscaler {
         let mut output = vec![0; s * width * s * height * 3];
         let mut input = Vec::with_capacity(tw * th * 3);
         let mut upscaled = vec![0; s * tw * s * th * 3];
+        let mut sessions = self.sessions.iter().cycle();
         for row in &self.rows {
             for col in &self.cols {
+                let session = sessions.next().unwrap().0;
                 input.clear();
                 for line in source.chunks_exact(stride).skip(row.start).take(th) {
                     input.extend_from_slice(&line[col.start * 3..(col.start + tw) * 3]);
                 }
                 let mut message = [0; 256];
                 // SAFETY: the session is open, and both buffers hold a tile of its size.
-                if !unsafe { fast_run(self.session, input.as_ptr(), upscaled.as_mut_ptr(), message.as_mut_ptr(), message.len()) } {
+                if !unsafe { apple_run(session, input.as_ptr(), upscaled.as_mut_ptr(), message.as_mut_ptr(), message.len()) } {
                     return Err(failure(&message));
                 }
                 // Padding past the frame is left out.
@@ -110,13 +156,6 @@ impl FastUpscaler {
             }
         }
         Ok(output)
-    }
-}
-
-impl Drop for FastUpscaler {
-    fn drop(&mut self) {
-        // SAFETY: opened in `new`, closed once.
-        unsafe { fast_close(self.session) }
     }
 }
 
@@ -171,14 +210,21 @@ mod tests {
     #[test]
     #[ignore = "needs macOS's super resolution, which a virtual machine lacks"]
     fn upscales_tiled_padded_and_odd_frames() {
-        for (width, height, scale) in [(1280, 720, 2), (960, 540, 4), (51, 97, 4), (540, 961, 2)] {
-            let output = FastUpscaler::new(width, height, scale).unwrap().upscale(&gradient(width, height)).unwrap();
+        let fast = [(1280, 720, 2), (960, 540, 4), (51, 97, 4), (540, 961, 2)];
+        let quality = [(640, 360, 2), (640, 360, 4), (51, 97, 4), (540, 1201, 2)];
+        let cases = fast.map(|case| (Scaler::Fast, case)).into_iter().chain(quality.map(|case| (Scaler::Quality, case)));
+        for (scaler, (width, height, scale)) in cases {
+            let mut upscaler = AppleUpscaler::new(scaler, width, height, scale, |_| ()).unwrap();
+            let input = gradient(width, height);
+            upscaler.upscale(&input).unwrap();
+            // The second frame also reads the first.
+            let output = upscaler.upscale(&input).unwrap();
             let expected = gradient(scale * width, scale * height);
             assert_eq!(output.len(), expected.len());
             let (w, h, edge) = (scale * width, scale * height, 16 * scale);
             let inside = |i: usize| (edge..w - edge).contains(&(i / 3 % w)) && (edge..h - edge).contains(&(i / 3 / w));
             let worst = (0..output.len()).filter(|&i| inside(i)).map(|i| output[i].abs_diff(expected[i])).max().unwrap();
-            assert!(worst <= 16, "{width}x{height} x{scale}: off by {worst}");
+            assert!(worst <= 16, "{scaler:?} {width}x{height} x{scale}: off by {worst}");
         }
     }
 }

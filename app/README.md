@@ -20,9 +20,11 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   views chosen in the toolbar: 分割畫面 (side by side, zoomed together) and 左右拉 (drag the
   divider across one image). A finished task plays its video, or shows its last frame, with buttons in the toolbar to show the result in Finder and to open it. A finished image
   opens in the same views against its source, at full size.
-- **Fast mode**, chosen when adding files, upscales with macOS's own super resolution instead of
-  RelayVSR: many times faster, with softer detail, and with no model to download. Its results are
-  named `<name>.x4.fast.mp4`, so they never replace RelayVSR's.
+- **Fast and balanced modes**, chosen when adding files, upscale with macOS's own super resolution
+  instead of RelayVSR: faster, with softer detail. Fast needs no download; macOS downloads the
+  balanced one's model the first time a task runs on it, and the task shows how far it is. Their
+  results are named `<name>.x4.fast.mp4` and `<name>.x4.balanced.mp4`, so they never replace
+  RelayVSR's.
 - **Adding files** asks the mode, the scale, and for each file a size to shrink it to before
   upscaling it: any shorter side from 180 pixels up to the file's own, on a slider or typed, with
   the sizes that come out under it. A 1080p video shrunk to 720 comes out 2560×1440 at x2. The
@@ -91,7 +93,8 @@ weights folder in `UNSQUISH_WEIGHTS`.
 scripts/batch-test.sh
 ```
 
-It runs a clip in fast mode first; `scripts/batch-test.sh fast` runs only that, without any model.
+It runs the fast and balanced modes first; `scripts/batch-test.sh fast` runs only those, without
+RelayVSR's models.
 
 ## Packaging and releases
 

@@ -3,10 +3,10 @@
 //! The PyTorch implementation in `inference/` is the reference; every module here is
 //! checked against tensors recorded from it (see `tests/`).
 
+pub mod apple;
 pub mod checkpoint;
 pub mod config;
 pub mod error;
-pub mod fast;
 pub mod flash;
 pub mod int8;
 pub mod kernels;

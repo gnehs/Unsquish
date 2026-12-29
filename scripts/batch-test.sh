@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the app's end-to-end tests and check the videos they write: scripts/batch-test.sh [fast]
-# With `fast`, only the fast mode's, which needs no weights.
+# With `fast`, only those of the fast and balanced modes, which need no weights.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 dir="$root/inference/out/batch-test"
@@ -20,6 +20,7 @@ check() {
 }
 (cd "$root/app" && nsh test fast.test.tsx --target macos)
 check quick.x4.fast.mp4 hevc,1248,80
+check quick.x2.balanced.mp4 hevc,624,80
 check wide.x2.fast.mp4 hevc,1280,16 silent
 check tall.x2.fast.mp4 hevc,540,16 silent
 [ "${1:-}" = fast ] && exit

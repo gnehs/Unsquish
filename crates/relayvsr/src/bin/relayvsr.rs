@@ -3,14 +3,14 @@
 //!     relayvsr <input> <output.mp4> [options]
 //!     relayvsr <input.jpg> <output.png> [options]
 //!
-//! `--model fast` upscales with macOS's own super resolution instead, many times faster and
-//! with less detail.
+//! `--model fast` and `--model balanced` upscale with macOS's own super resolution instead,
+//! faster and with less detail. macOS downloads the balanced one's model the first time.
 //!
 //! An image is a one-frame stream: its own Wan keyframe conditions both ends of the Flash
 //! window that decodes it.
 //!
 //! With `--progress json`, stdout carries one JSON event per line for a front end:
-//! `start`, `progress`, `preview`, `warning` and `done`, or `error` before a non-zero exit.
+//! `start`, `model_download`, `progress`, `preview`, `warning` and `done`, or `error` before a non-zero exit.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use mlx_rs::Dtype;
+use relayvsr::apple::{AppleUpscaler, Scaler};
 use relayvsr::checkpoint::Checkpoint;
-use relayvsr::fast::FastUpscaler;
 use relayvsr::flash::model::FlashModel;
 use relayvsr::int8::neural_accelerators;
 use relayvsr::letterbox::{Composed, Crop};
@@ -32,7 +32,7 @@ use relayvsr::video::{is_image, probe, read_image, sample_frames, AudioSource, D
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
-const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--model relayvsr|fast] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
+const USAGE: &str = "usage: relayvsr <input> <output.mp4> [--scale 2|4] [--model relayvsr|balanced|fast] [--encoder x264|h264-videotoolbox|hevc-videotoolbox] \
 [--decoder software|videotoolbox] [--seed N] [--start-frame N] [--max-frames N] [--weights DIR] \
 [--upscale-every-frame] [--upscale-black-bars] [--tiles COLSxROWS] [--shrink-to N] [--progress text|json] [--preview-dir DIR] [--preview-interval SECONDS]";
 
@@ -44,13 +44,13 @@ const RATE_WINDOW: usize = 32;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModelKind {
     RelayVsr,
-    Fast,
+    Apple(Scaler),
 }
 
 /// What upscales the frames, loaded.
 enum Model {
     RelayVsr(Box<(WanModel, FlashModel)>),
-    Fast(FastUpscaler),
+    Apple(AppleUpscaler),
 }
 
 struct Args {
@@ -115,7 +115,8 @@ fn parse_args() -> Result<Args, String> {
             "--model" => {
                 args.model = match value("--model")?.as_str() {
                     "relayvsr" => ModelKind::RelayVsr,
-                    "fast" => ModelKind::Fast,
+                    "balanced" => ModelKind::Apple(Scaler::Quality),
+                    "fast" => ModelKind::Apple(Scaler::Fast),
                     other => return Err(format!("unknown model {other}")),
                 }
             }
@@ -449,7 +450,15 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             let wan = WanModel::load(&mut Checkpoint::open(wan_path)?)?;
             Model::RelayVsr(Box::new((wan, FlashModel::load(&mut Checkpoint::open(flash_path)?, Dtype::Bfloat16)?)))
         }
-        ModelKind::Fast => Model::Fast(FastUpscaler::new(crop.width, crop.height, scale)?),
+        ModelKind::Apple(scaler) => {
+            let mut last = None;
+            Model::Apple(AppleUpscaler::new(scaler, crop.width, crop.height, scale, |done| {
+                let percent = (100.0 * done) as u32;
+                if last.replace(percent) != Some(percent) {
+                    reporter.event(json!({"event": "model_download", "percent": percent}), || format!("downloading Apple's model: {percent}%"));
+                }
+            })?)
+        }
     };
 
     let size = (scale * info.width, scale * info.height);
@@ -534,7 +543,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         Ok(())
     };
     match model {
-        Model::Fast(mut upscaler) => {
+        Model::Apple(mut upscaler) => {
             for (index, frame) in frames.enumerate() {
                 emit(Upscaled { index, rgb: upscaler.upscale(&frame?)?, repeated: false })?;
             }
@@ -560,10 +569,10 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     }
     writer.finish()?;
     let elapsed = started.elapsed().as_secs_f64();
-    // MLX's memory; the fast model does not use MLX.
+    // MLX's memory; Apple's models do not use MLX.
     let peak = match args.model {
         ModelKind::RelayVsr => Some(mlx_rs::memory::peak_memory()? as f64 / (1u64 << 30) as f64),
-        ModelKind::Fast => None,
+        ModelKind::Apple(_) => None,
     };
     let count = done;
     reporter.event(

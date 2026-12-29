@@ -7,8 +7,9 @@ import { weightsDir, models, modelOf } from "./weights";
 import { command } from "./tools";
 
 export type Scale = 2 | 4;
-/** What upscales: RelayVSR, or macOS's own super resolution, which needs no download. */
-export type ModelKind = "relayvsr" | "fast";
+/** What upscales: RelayVSR, or one of macOS's own two scalers. macOS downloads the balanced one's
+ * model itself, the first time a task runs on it. */
+export type ModelKind = "relayvsr" | "balanced" | "fast";
 export type Encoder = "hevc-videotoolbox" | "h264-videotoolbox" | "x264";
 export type Decoder = "videotoolbox" | "software";
 
@@ -68,8 +69,9 @@ export interface VideoInfo {
 export type JobState =
   | { kind: "queued" }
   /** The process started and is loading the models, or upscaling an image: `tiles` counts an
-   * image cut in more than one tile, `at` when the last one finished. */
-  | { kind: "loading"; startedAt: number; tiles?: Tiles }
+   * image cut in more than one tile, `at` when the last one finished; `downloaded` is the
+   * percentage of its model macOS has downloaded so far. */
+  | { kind: "loading"; startedAt: number; tiles?: Tiles; downloaded?: number }
   | { kind: "running"; startedAt: number; done: number; total: number; secondsPerFrame: number; eta: number; etaAt: number }
   | { kind: "done"; elapsed: number; frames: number }
   | { kind: "failed"; message: string }
@@ -106,11 +108,11 @@ const previewRoot = `${process.cacheDir}/previews`;
 type Rates = Record<ModelKind, Record<Scale, number>>;
 
 /** Seconds per output frame per input megapixel on each model, from the 540p demo: 1.17 s
- * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one, 0.03 and 0.008 s on the
- * fast one. */
-const defaultRates: Rates = { relayvsr: { 4: 1.1, 2: 0.25 }, fast: { 4: 0.06, 2: 0.016 } };
+ * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one, 0.12 s at
+ * either scale on the balanced one, 0.03 and 0.008 s on the fast one. */
+const defaultRates: Rates = { relayvsr: { 4: 1.1, 2: 0.25 }, balanced: { 4: 0.24, 2: 0.24 }, fast: { 4: 0.06, 2: 0.016 } };
 /** Seconds to start the process and load the models. */
-const startupSeconds: Record<ModelKind, number> = { relayvsr: 12, fast: 1 };
+const startupSeconds: Record<ModelKind, number> = { relayvsr: 12, balanced: 2, fast: 1 };
 
 export const jobs = signal<Job[]>([]);
 /** Seconds per frame per input megapixel on each model, learned from the jobs run so far. */
@@ -139,7 +141,7 @@ function megapixels(job: Job) {
 }
 
 /** Seconds per input megapixel for one image on each model, from 1920x1080 and 2560x1440 runs. */
-const imageRates: Rates = { relayvsr: { 4: 8.5, 2: 2 }, fast: defaultRates.fast };
+const imageRates: Rates = { relayvsr: { 4: 8.5, 2: 2 }, balanced: defaultRates.balanced, fast: defaultRates.fast };
 
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {
@@ -213,9 +215,9 @@ function dirname(path: string) {
 /** Beside the input: an MP4 for a video; for an image a JPEG if it was one, otherwise a PNG,
  * which keeps transparency and is a format ffmpeg can write for HEIC and the rest. */
 function outputPath(input: string, options: Options) {
-  // Named apart, so a fast run never replaces RelayVSR's result.
+  // Named apart, so another mode's run never replaces RelayVSR's result.
   const type = !isImage(input) ? "mp4" : ["jpg", "jpeg"].includes(extension(input)) ? "jpg" : "png";
-  const path = (name: string) => `${dirname(input)}/${name}.x${options.scale}${options.model === "fast" ? ".fast" : ""}.${type}`;
+  const path = (name: string) => `${dirname(input)}/${name}.x${options.scale}${options.model === "relayvsr" ? "" : `.${options.model}`}.${type}`;
   // photo.heic and photo.png would both write photo.x4.png: keep the source's extension in the name.
   const taken = jobs().some((j) => j.input !== input && j.output === path(stem(input)));
   return path(taken ? `${stem(input)}.${extension(input)}` : stem(input));
@@ -334,7 +336,7 @@ models.forEach((model) => model.onReady(pump));
 
 /** Whether what `options` upscale with is on this Mac. */
 export function modelReady({ model, scale }: Options) {
-  return model === "fast" || modelOf(scale).state().kind === "ready";
+  return model !== "relayvsr" || modelOf(scale).state().kind === "ready";
 }
 
 /** Start the next queued job whose model is there, when nothing runs. */
@@ -383,6 +385,9 @@ async function start(job: Job) {
           const tiles = { done: 0, total: event.tiles.cols * event.tiles.rows, at: Date.now() };
           update(job.id, () => ({ state: { kind: "loading", startedAt, tiles } }));
         }
+        break;
+      case "model_download":
+        update(job.id, () => ({ state: { kind: "loading", startedAt, downloaded: event.percent } }));
         break;
       case "tile":
         update(job.id, () => ({ state: { kind: "loading", startedAt, tiles: { done: event.done, total: event.total, at: Date.now() } } }));

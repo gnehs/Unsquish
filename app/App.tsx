@@ -164,7 +164,7 @@ function ShrinkEach(props: { files: Shrinkable[]; changed: Signal<Shrinkable | n
   );
 }
 
-/** RelayVSR, or macOS's own super resolution: many times faster, with less detail. */
+/** RelayVSR, or macOS's own super resolution: faster, with less detail. */
 function ModelChoice(props: { model: () => ModelKind; onChange: (model: ModelKind) => void }) {
   return (
     <View class="gap-1.5">
@@ -172,7 +172,7 @@ function ModelChoice(props: { model: () => ModelKind; onChange: (model: ModelKin
         <Text class="flex-1 text-[13px] text-popover-foreground">{t("add.model")}</Text>
         <Segmented
           id="model"
-          options={(["relayvsr", "fast"] as const).map((value) => ({ value, label: t(`add.model.${value}`) }))}
+          options={(["relayvsr", "balanced", "fast"] as const).map((value) => ({ value, label: t(`add.model.${value}`) }))}
           value={props.model}
           onChange={props.onChange}
         />
@@ -253,6 +253,7 @@ function status(job: Job, at: number) {
         ? t("job.queued", { time: duration(remaining(job, at)) })
         : t("job.waitingModel", { scale: String(job.options.scale) });
     case "loading":
+      if (s.downloaded !== undefined && s.downloaded < 100) return t("job.downloadingModel", { percent: String(s.downloaded) });
       if (!job.info.image) return t("job.loading");
       return s.tiles
         ? t("job.upscalingTiles", { done: String(s.tiles.done), total: String(s.tiles.total), time: duration(remaining(job, at)) })
@@ -322,7 +323,7 @@ function JobRow(props: { job: () => Job }) {
             <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
               {fileName(job().input)}
             </Text>
-            <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{job().options.model === "fast" ? `${t("add.model.fast")} ×${job().options.scale}` : `×${job().options.scale}`}</Text>
+            <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{job().options.model === "relayvsr" ? `×${job().options.scale}` : `${modelName(job())} ×${job().options.scale}`}</Text>
           </View>
           <Text class={`text-[11px] tabular-nums line-clamp-1 ${kind() === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
             {status(job(), now())}
@@ -542,7 +543,7 @@ function Content() {
 
 /** What the upscaled side of a comparison is called. */
 function modelName(job: Job) {
-  return job.options.model === "fast" ? t("add.model.fast") : "RelayVSR";
+  return job.options.model === "relayvsr" ? "RelayVSR" : t(`add.model.${job.options.model}`);
 }
 
 /** The latest before/after preview the CLI wrote. */

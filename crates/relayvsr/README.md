@@ -78,7 +78,7 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 | Option | Meaning |
 |---|---|
 | `--scale 2\|4` | Output size, and the model that makes it: 2 runs the native 2x model and fails if its files are not in the weights folder. Default 4. |
-| `--model relayvsr\|fast` | What upscales: RelayVSR (default), or macOS's own super resolution, see [Fast model](#fast-model). |
+| `--model relayvsr\|balanced\|fast` | What upscales: RelayVSR (default), or one of macOS's own scalers, see [Apple's models](#apples-models). |
 | `--encoder x264\|h264-videotoolbox\|hevc-videotoolbox` | libx264 at CRF 18 (default), or Apple's hardware encoders at constant quality 75. On the 540p demo's 4K output HEVC at quality 75 is 49 dB from the frames against 51 dB for x264, at two thirds of the size. |
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
 | `--upscale-every-frame` | Run the models on every frame of a still shot, rather than repeating one upscaled frame. |
@@ -101,20 +101,30 @@ Black bars around the picture, as a widescreen film letterboxed in 16:9 or a 4:3
 
 Unlike `inference/`, a run cannot yet resume from segments after an interruption.
 
-## Fast model
+## Apple's models
 
-`--model fast` replaces RelayVSR with VideoToolbox's low-latency super resolution (`src/fast.rs`), which comes with macOS and needs no weights. Reading, writing, audio, black bars, previews and `--shrink-to` work the same; `--seed`, `--tiles`, `--weights` and `--upscale-every-frame` do nothing. Each frame is upscaled on its own, cut in overlapping tiles when it is larger than the scaler takes.
+`--model fast` and `--model balanced` replace RelayVSR with the super resolution that comes with macOS, VideoToolbox's (`src/apple.rs`), and need no weights. Reading, writing, audio, black bars, previews and `--shrink-to` work the same; `--seed`, `--tiles`, `--weights` and `--upscale-every-frame` do nothing. A frame larger than the scaler takes is cut in overlapping tiles.
 
-On an M5 Pro, the 80-frame 540p demo with VideoToolbox decoding and HEVC encoding takes 2.3 to 2.4 s at 4x and 0.6 to 0.7 s at 2x (three runs each), and 3.7 to 3.8 s and 0.9 to 1.0 s with x264. Scaled to 1080p, it takes 9.3 s at 4x and 2.1 s at 2x (one run each).
+- `fast` is the low-latency scaler, which upscales each frame on its own.
+- `balanced` is the high-quality scaler, which also reads the frame before and its output; each tile keeps its own. It only scales 4x, so 2x is that averaged down by half and takes as long. macOS downloads its model the first time, with a `model_download` event (`percent`) for each percent under `--progress json`.
 
-It is sharper than Lanczos but softer than RelayVSR in texture, and not closer to the source than either. With a 960x528 crop of the demo downscaled and upscaled back, PSNR from the original is:
+The 80-frame 540p demo on an M5 Pro, with VideoToolbox decoding and HEVC encoding, three runs each:
 
-| | Lanczos | Fast | RelayVSR |
+| | Fast | Balanced | RelayVSR |
 |---|---|---|---|
-| 2x | 41.9 dB | 34.6 dB | 32.8 dB |
-| 4x | 31.5 dB | 31.1 dB | 31.5 dB |
+| 2x | 0.6 to 0.7 s | 8.9 to 10.8 s | 14.8 to 15.9 s |
+| 4x | 2.3 to 2.4 s | 10.0 to 11.5 s | 64.1 s (one run, x264, other programs on the GPU) |
 
-At 4x it runs one 4x pass rather than two 2x passes: two were 27.6 dB from the original at 240x132 input, with false outlines.
+Encoding with x264 instead, fast takes 0.9 to 1.0 s at 2x and 3.7 to 3.8 s at 4x. Scaled to 1080p, the clip takes fast 2.1 s at 2x and 9.3 s at 4x (one run each).
+
+Both leave texture softer than RelayVSR; balanced draws cleaner edges than fast. PSNR from the original, with a 960x528 crop of the demo downscaled and upscaled back:
+
+| | Lanczos | Fast | Balanced | RelayVSR |
+|---|---|---|---|---|
+| 2x | 41.9 dB | 34.6 dB | 36.4 dB | 32.8 dB |
+| 4x | 31.5 dB | 31.1 dB | 30.9 dB | 31.5 dB |
+
+At 4x, fast runs one 4x pass rather than two 2x passes: two were 27.6 dB from the original at 240x132 input, with false outlines.
 
 ## Upscaling an image
 
