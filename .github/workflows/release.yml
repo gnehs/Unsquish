@@ -15,6 +15,9 @@ on:
       - kernels/metal/**
       - scripts/package-macos.sh
       - .github/workflows/release.yml
+  # GitHub deletes a cache nothing has restored for seven days. This restores main's in time.
+  schedule:
+    - cron: "17 3 */5 * *"
   workflow_dispatch:
 
 permissions:
@@ -22,7 +25,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A cancelled build saves no cache, so main's always finish.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,8 +53,11 @@ jobs:
             exit 1
           }
 
+      # Rust and nsh are pinned because both caches are keyed by their versions: a release of
+      # either between main's build and a tag's costs the tag a twenty-minute build from nothing.
+      # Update them on main, and let its build finish before tagging.
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
@@ -66,25 +73,19 @@ jobs:
       - name: Install the Metal toolchain
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
-      # brew takes twenty seconds to tap and pour what is one archive. This takes the archive and
-      # its checksum from the same formula, and leaves the install to brew when it cannot.
+      # The checksum is the one in longbridge/homebrew-tap's Formula/nsh.rb for this version.
       - name: Install nsh
         run: |
-          archive() {
-            formula=$(curl -fsSL "$NSH_FORMULA") || return
-            url=$(printf '%s\n' "$formula" | sed -n 's/^  url "\(.*macos-arm64.*\)"$/\1/p')
-            sum=$(printf '%s\n' "$formula" | sed -n 's/^  sha256 "\(.*\)"$/\1/p')
-            [ -n "$url" ] && [ -n "$sum" ] || return
-            curl -fsSL "$url" -o "$RUNNER_TEMP/nsh.tar.gz" || return
-            echo "$sum  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 -c - || return
-            mkdir -p "$RUNNER_TEMP/nsh" || return
-            tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP/nsh" || return
-            nsh=$(find "$RUNNER_TEMP/nsh" -maxdepth 3 -type f -path '*/bin/nsh' | head -n 1)
-            [ -n "$nsh" ] && "$nsh" --version && dirname "$nsh" >> "$GITHUB_PATH"
-          }
-          archive || brew install longbridge/tap/nsh
+          curl -fsSL --retry 3 "$NSH_URL" -o "$RUNNER_TEMP/nsh.tar.gz"
+          echo "$NSH_SHA256  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/nsh"
+          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP/nsh"
+          nsh=$(find "$RUNNER_TEMP/nsh" -maxdepth 3 -type f -path '*/bin/nsh' | head -n 1)
+          "$nsh" --version
+          dirname "$nsh" >> "$GITHUB_PATH"
         env:
-          NSH_FORMULA: https://raw.githubusercontent.com/longbridge/homebrew-tap/HEAD/Formula/nsh.rb
+          NSH_URL: https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-macos-arm64.tar.gz
+          NSH_SHA256: d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd
 
       # nsh builds the app's runner from sources it writes to app/.nsh/rust, about eight minutes
       # from nothing. With those sources and what cargo built from them restored, it builds
