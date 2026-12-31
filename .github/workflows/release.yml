@@ -53,6 +53,11 @@ jobs:
             exit 1
           }
 
+      # The Rust cache's key names every toolchain installed, so the runner image's own goes: it
+      # changes when GitHub updates the image.
+      - name: Remove the image's Rust
+        run: rustup toolchain uninstall stable
+
       # Rust and nsh are pinned because both caches are keyed by their versions: a release of
       # either between main's build and a tag's costs the tag a twenty-minute build from nothing.
       # Update them on main, and let its build finish before tagging.
