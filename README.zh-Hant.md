@@ -6,7 +6,7 @@ Unsquish 在 Apple silicon Mac 上用 [RelayVSR](https://github.com/kopperx/Rela
 
 ![Unsquish 正在把 540p 影片放大 ×4，左邊是佇列，右邊是最新一格的前後對照預覽](docs/app.zh-Hant.webp)
 
-在 M5 Pro 上，80 格的 960×540 示範影片放大 ×4（到 3840×2160）約 50 秒、×2 約 11 到 14 秒；PyTorch MPS 版本放大 ×4 則要 240 秒。M1 到 M4 沒有 neural accelerators，會走較慢的路徑：在同一台 M5 Pro 上 ×4 要 153 秒、×2 要 35 秒，並多用 4 GB 記憶體（尚未在 M1 到 M4 實機上量測）。
+在 M5 Pro 上，80 格的 960×540 示範影片放大 ×4（到 3840×2160）約 50 秒；PyTorch MPS 版本則要 240 秒。×2 跑同一個模型再把輸出縮小一半，所以花的時間一樣。M1 到 M4 沒有 neural accelerators，會走較慢的路徑：在同一台 M5 Pro 上要 153 秒，並多用 4 GB 記憶體（尚未在 M1 到 M4 實機上量測）。
 
 另有兩種模式改用 macOS 內建的超解析、不跑 RelayVSR：快速模式（×4 約 2.4 秒、×2 約 0.7 秒，細節較少，不需下載）與平衡模式（邊緣更乾淨，兩種倍率都約 11 秒，首次使用時由 macOS 下載模型）。
 
@@ -22,7 +22,7 @@ brew install --cask gnehs/tap/unsquish
 xattr -dr com.apple.quarantine /Applications/Unsquish.app
 ```
 
-需要 Apple silicon Mac、macOS 26.2 以上，每個模型約佔 10 GB 磁碟空間。540p 影片放大 ×4 時，GPU 記憶體峰值在 M5 上是 19 GB，其他晶片是 23 GB，所以 16 GB 的 Mac 比較適合 ×2。任務第一次需要某個模型時，App 會先詢問，再從 Hugging Face 下載。
+需要 Apple silicon Mac、macOS 26.2 以上，模型約佔 10 GB 磁碟空間。放大 540p 影片時，不論倍率，GPU 記憶體峰值在 M5 上是 19 GB，其他晶片是 23 GB，所以 16 GB 的 Mac 比較適合快速或平衡模式，或先縮小檔案。任務第一次需要模型時，App 會先詢問，再從 Hugging Face 下載。
 
 ## 速度
 

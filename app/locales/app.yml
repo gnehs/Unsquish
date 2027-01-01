@@ -70,11 +70,11 @@ add.modelDetail.fast:
   en: "macOS's low-latency super resolution, with the softest detail. For long videos or a quick look."
   zh-Hant: "macOS 低延遲超解析，細節最柔和，適合長片或試看。"
 add.modelCost.relayvsr:
-  en: "Slowest · about 10 GB to download for each scale"
-  zh-Hant: "最慢 · 每種倍率要下載約 10 GB 的模型"
+  en: "Slowest · about 10 GB to download"
+  zh-Hant: "最慢 · 要下載約 10 GB 的模型"
 add.modelCost.balanced:
-  en: "Several times faster at ×4, about 1.5 times at ×2 · macOS downloads a model on first use"
-  zh-Hant: "×4 快數倍，×2 約快 1.5 倍 · 首次使用會下載模型"
+  en: "Several times faster · macOS downloads a model on first use"
+  zh-Hant: "快數倍 · 首次使用會下載模型"
 add.modelCost.fast:
   en: "About 20 times faster · nothing to download"
   zh-Hant: "約快 20 倍 · 不用下載"
@@ -115,8 +115,8 @@ job.queued:
   en: "Queued · about %{time}"
   zh-Hant: "排隊中 · 約 %{time}"
 job.waitingModel:
-  en: "Waiting for the ×%{scale} model"
-  zh-Hant: "等待 ×%{scale} 模型下載"
+  en: "Waiting for the RelayVSR model"
+  zh-Hant: "等待 RelayVSR 模型下載"
 job.loading:
   en: "Loading the model…"
   zh-Hant: "載入模型中…"
@@ -163,11 +163,11 @@ menu.window:
   en: "Window"
   zh-Hant: "視窗"
 model.needTitle:
-  en: "×%{scale} model required"
-  zh-Hant: "需要下載 ×%{scale} 模型"
+  en: "RelayVSR model required"
+  zh-Hant: "需要下載 RelayVSR 模型"
 model.needBody:
-  en: "×%{scale} tasks need the RelayVSR ×%{scale} model (%{size}). It downloads once from Hugging Face and stays on this Mac. You can add tasks meanwhile."
-  zh-Hant: "×%{scale} 任務需要 RelayVSR ×%{scale} 模型（%{size}），從 Hugging Face 下載一次後存放在本機。任務可以先加入。"
+  en: "RelayVSR upscaling needs its model (%{size}). It downloads once from Hugging Face and stays on this Mac. You can add tasks meanwhile."
+  zh-Hant: "RelayVSR 放大需要模型（%{size}），從 Hugging Face 下載一次後存放在本機。任務可以先加入。"
 model.downloadingTitle:
   en: "Downloading the model"
   zh-Hant: "正在下載模型"
@@ -216,18 +216,12 @@ model.errors.download:
 model.errors.folder:
   en: "Cannot read the model folder: %{reason}"
   zh-Hant: "讀不到模型資料夾：%{reason}"
-models.description4:
-  en: "Runs ×4 tasks · Apache-2.0"
-  zh-Hant: "×4 任務使用 · Apache-2.0"
-models.description2:
-  en: "Trained for ×2; runs ×2 tasks · Apache-2.0"
-  zh-Hant: "專為 ×2 訓練，×2 任務使用 · Apache-2.0"
-models.why4:
-  en: "Needed before anything can be upscaled ×4."
-  zh-Hant: "放大 ×4 前需要這個模型。"
-models.why2:
-  en: "Needed before anything can be upscaled ×2."
-  zh-Hant: "放大 ×2 前需要這個模型。"
+models.description:
+  en: "Runs ×2 and ×4 tasks · Apache-2.0"
+  zh-Hant: "×2 與 ×4 任務使用 · Apache-2.0"
+models.why:
+  en: "Needed before anything can be upscaled."
+  zh-Hant: "放大前需要這個模型。"
 models.installed:
   en: "Installed"
   zh-Hant: "已安裝"
@@ -276,12 +270,9 @@ models.removeDetail:
 models.confirmTitle:
   en: "Move %{name} to the Trash?"
   zh-Hant: "要把 %{name} 移到垃圾桶嗎？"
-models.confirmBody4:
-  en: "You will need to download %{size} again before upscaling ×4."
-  zh-Hant: "之後放大 ×4 前，需要重新下載 %{size}。"
-models.confirmBody2:
-  en: "You will need to download %{size} again before upscaling ×2."
-  zh-Hant: "之後放大 ×2 前，需要重新下載 %{size}。"
+models.confirmBody:
+  en: "You will need to download %{size} again before upscaling."
+  zh-Hant: "之後放大前，需要重新下載 %{size}。"
 models.cancel:
   en: "Cancel"
   zh-Hant: "取消"
@@ -391,8 +382,8 @@ live.image:
   en: "Upscaling the image…"
   zh-Hant: "正在放大圖片…"
 job.imageTooLarge:
-  en: "Too large for this Mac's memory: it needs about %{needed} GB of %{installed} GB. Try ×2, or an image under %{fits} megapixels."
-  zh-Hant: "超出這台 Mac 的記憶體：需要約 %{needed} GB，但只有 %{installed} GB。可以改用 ×2，或縮到 %{fits} 百萬像素以下。"
+  en: "Too large for this Mac's memory: it needs about %{needed} GB of %{installed} GB. Try an image under %{fits} megapixels."
+  zh-Hant: "超出這台 Mac 的記憶體：需要約 %{needed} GB，但只有 %{installed} GB。請縮到 %{fits} 百萬像素以下。"
 job.memoryTight:
   en: "This image needs about %{needed} GB of memory and this Mac has %{installed} GB, so it runs slower and moves other apps into swap."
   zh-Hant: "這張圖片需要約 %{needed} GB 記憶體，本機有 %{installed} GB，所以會跑得比較慢，其他 App 也會被移到 swap。"

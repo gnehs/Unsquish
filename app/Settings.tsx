@@ -155,7 +155,7 @@ function ModelSection(props: { model: Model }) {
   const confirmRemove = async () => {
     const action = await ask({
       title: t("models.confirmTitle", { name: `RelayVSR ×${model.scale}` }),
-      description: t(`models.confirmBody${model.scale}`, { size: gigabytes(totalBytes) }),
+      description: t("models.confirmBody", { size: gigabytes(totalBytes) }),
       cancel: t("models.cancel"),
       actions: [{ id: "remove", label: t("models.remove"), variant: "destructive" }],
     });
@@ -171,7 +171,7 @@ function ModelSection(props: { model: Model }) {
           </View>
           <View class="flex-1 gap-px">
             <Text class="text-[13px] font-semibold text-foreground">{`RelayVSR ×${model.scale}`}</Text>
-            <Text class="text-[11px] text-muted-foreground">{t(`models.description${model.scale}`)}</Text>
+            <Text class="text-[11px] text-muted-foreground">{t("models.description")}</Text>
           </View>
           <StatusPill model={model} />
         </View>
@@ -188,7 +188,7 @@ function ModelSection(props: { model: Model }) {
                   if (s.kind === "verifying") return t("model.verifying", { file: s.file });
                   if (s.kind === "downloading" && s.bytesPerSecond > 0)
                     return t("model.progress", { done: gigabytes(s.done), total: gigabytes(totalBytes), speed: (s.bytesPerSecond / 1e6).toFixed(0) });
-                  if (s.kind === "missing" && s.done === 0) return t(`models.why${model.scale}`);
+                  if (s.kind === "missing" && s.done === 0) return t("models.why");
                   return `${gigabytes(done())} / ${gigabytes(totalBytes)}`;
                 })()}
               </Text>
@@ -248,7 +248,7 @@ function Models() {
 
 /** The panel is as tall as each tab needs, as the system's settings windows are. Its top stays where
  * the tallest one's is, so the tabs keep their place under the pointer. */
-const heights: Record<Tab, number> = { general: 384, output: 284, models: 620 };
+const heights: Record<Tab, number> = { general: 384, output: 284, models: 504 };
 
 /** A panel over the main window: Escape, a press beside it or its close button closes it. */
 export function Settings() {

@@ -3,7 +3,7 @@ import { Application } from "nsh/desktop";
 import process from "process";
 import fs from "fs/promises";
 import { t } from "nsh/i18n";
-import { weightsDir, models, modelOf } from "./weights";
+import { weightsDir, models, x4 } from "./weights";
 import { command } from "./tools";
 
 export type Scale = 2 | 4;
@@ -114,9 +114,9 @@ const previewRoot = `${process.cacheDir}/previews`;
 type Rates = Record<ModelKind, Record<Scale, number>>;
 
 /** Seconds per output frame per input megapixel on each model, from the 540p demo: 1.17 s
- * per frame at 960x544 on the 4x model, 0.29 s on the native 2x one, 0.12 s at
- * either scale on the balanced one, 0.03 and 0.008 s on the fast one. */
-const defaultRates: Rates = { relayvsr: { 4: 1.1, 2: 0.25 }, balanced: { 4: 0.24, 2: 0.24 }, fast: { 4: 0.06, 2: 0.016 } };
+ * per frame at 960x544 on the 4x model, which an x2 task runs on too, 0.12 s at either
+ * scale on the balanced one, 0.03 and 0.008 s on the fast one. */
+const defaultRates: Rates = { relayvsr: { 4: 1.1, 2: 1.1 }, balanced: { 4: 0.24, 2: 0.24 }, fast: { 4: 0.06, 2: 0.016 } };
 /** Seconds to start the process and load the models. */
 const startupSeconds: Record<ModelKind, number> = { relayvsr: 12, balanced: 2, fast: 1 };
 
@@ -152,7 +152,7 @@ function megapixels(job: Job) {
 }
 
 /** Seconds per input megapixel for one image on each model, from 1920x1080 and 2560x1440 runs. */
-const imageRates: Rates = { relayvsr: { 4: 8.5, 2: 2 }, balanced: defaultRates.balanced, fast: defaultRates.fast };
+const imageRates: Rates = { relayvsr: { 4: 8.5, 2: 8.5 }, balanced: defaultRates.balanced, fast: defaultRates.fast };
 
 /** Seconds a job's frames take on the model it will run on. */
 function frameSeconds(job: Job) {
@@ -351,8 +351,8 @@ async function clearPreviews(id: string, keepStills = false) {
 models.forEach((model) => model.onReady(pump));
 
 /** Whether what `options` upscale with is on this Mac. */
-export function modelReady({ model, scale }: Options) {
-  return model !== "relayvsr" || modelOf(scale).state().kind === "ready";
+export function modelReady({ model }: Options) {
+  return model !== "relayvsr" || x4.state().kind === "ready";
 }
 
 /** Start the next queued job whose model is there, when nothing runs. */

@@ -10,7 +10,7 @@ test("a press beside the panel closes it, one on it does not", async () => {
   await app.press("tab-output");
   await app.wait(500);
   // Between the tabs and the close button, then on the page under the last row.
-  for (const position of [{ x: 850, y: 130 }, { x: 640, y: 355 }]) {
+  for (const position of [{ x: 850, y: 188 }, { x: 640, y: 413 }]) {
     await app.press("settings", { position });
     await app.wait(300);
     expect(app.shows("tab-output")).toBe(true);

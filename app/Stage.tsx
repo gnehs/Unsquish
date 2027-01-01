@@ -72,7 +72,7 @@ function report(job: Job, at: number): Report {
     case "queued":
       return modelReady(job.options)
         ? { glyph: "clock", tone: "muted-foreground", title: t("dock.queued"), detail: t("dock.takes", { time: duration(remaining(job, at)) }), actions: "cancel" }
-        : { glyph: "download", tone: "muted-foreground", title: t("job.waitingModel", { scale: String(job.options.scale) }), actions: "cancel" };
+        : { glyph: "download", tone: "muted-foreground", title: t("job.waitingModel"), actions: "cancel" };
     case "loading": {
       const working = { glyph: "ring", tone: "primary", actions: "cancel" } as const;
       if (s.downloaded !== undefined && s.downloaded < 100) return { ...working, percent: s.downloaded, title: t("dock.downloading") };

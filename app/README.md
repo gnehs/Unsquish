@@ -38,20 +38,18 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
 - **Settings** (⌘,), a panel over the main window, as are its questions and the scale asked when
   adding files. General sets the language (system, 繁體中文 or English) and the appearance
   (auto, light or dark). Output sets the encoder and decoder for new tasks.
-  Models shows each model's state, files and folder, downloads it, verifies its SHA-256 again,
+  Models shows the model's state, files and folder, downloads it, verifies its SHA-256 again,
   and moves it to the Trash. Choices are kept with nsh's `Storage` and applied before the window
   opens.
-- **Models.** Two models, each about 10.2 GB from Hugging Face, pinned to one revision, in
-  `~/Library/Application Support/app.unsquish/weights`:
-  - RelayVSR x4 ([kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR)) runs x4 tasks.
-  - RelayVSR x2 ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) runs x2
-    tasks. They never fall back to the x4 model.
+- **Model.** [kopper/RelayVSR](https://huggingface.co/kopper/RelayVSR), about 10.2 GB from Hugging
+  Face, pinned to one revision, in `~/Library/Application Support/app.unsquish/weights`. It upscales
+  x4; x2 tasks run on it too and halve its output, so they take as long and as much memory.
 
-  While the model for the last chosen scale, or for a queued task, is missing, the sidebar offers to
-  download it; Settings can download either.
+  While it is missing and the last chosen mode or a queued task needs it, the sidebar offers to
+  download it, as does Settings.
 
   Nothing downloads until the user presses the button. A download checks free space first, can
-  pause and resume, and checks each file's SHA-256 before using it. Tasks wait until their model
+  pause and resume, and checks each file's SHA-256 before using it. Tasks wait until the model
   is there.
 - **VideoToolbox.** Encoding defaults to Apple's hardware HEVC encoder and decoding to its
   hardware decoder, with x264 and software decoding as alternatives in Settings.

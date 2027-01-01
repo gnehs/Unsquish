@@ -10,10 +10,10 @@ on them.
 
 ![Unsquish upscaling a 540p clip ×4, with the queue on the left and a before/after preview of the latest frame](docs/app.webp)
 
-On an M5 Pro, the 80-frame 960×540 demo clip upscales ×4 (to 3840×2160) in about 50 s and ×2 in
-11–14 s — against 240 s at ×4 for the PyTorch MPS version. M1–M4 have no neural accelerators and
-take a slower path: on the same M5 Pro, 153 s at ×4 and 35 s at ×2, using 4 GB more memory (not yet
-measured on an M1–M4 itself).
+On an M5 Pro, the 80-frame 960×540 demo clip upscales ×4 (to 3840×2160) in about 50 s,
+against 240 s for the PyTorch MPS version. ×2 takes as long: it runs the same model and halves its
+output. M1–M4 have no neural accelerators and take a slower path: on the same M5 Pro, 153 s, using
+4 GB more memory (not yet measured on an M1–M4 itself).
 
 Two other modes skip RelayVSR for macOS's own super resolution: fast (about 2.4 s at ×4, 0.7 s at
 ×2, softer detail, no download) and balanced (cleaner edges, about 11 s at either scale, macOS
@@ -33,10 +33,10 @@ notarized, so a downloaded copy needs this once:
 xattr -dr com.apple.quarantine /Applications/Unsquish.app
 ```
 
-It needs an Apple silicon Mac, macOS 26.2 or later, and about 10 GB of disk for each model. ×4
-video at 540p peaks at 19 GB of GPU memory on an M5 and 23 GB elsewhere, so a 16 GB Mac is better
-suited to ×2. The app asks before downloading a model from Hugging Face, the first time a task
-needs it.
+It needs an Apple silicon Mac, macOS 26.2 or later, and about 10 GB of disk for the model.
+Video at 540p peaks at 19 GB of GPU memory on an M5 and 23 GB elsewhere, at either scale, so a 16 GB
+Mac is better suited to the fast and balanced modes, or to shrinking files first. The app asks
+before downloading the model from Hugging Face, the first time a task needs it.
 
 ## Speed
 

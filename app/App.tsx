@@ -246,7 +246,7 @@ function status(job: Job, at: number) {
     case "queued":
       return modelReady(job.options)
         ? t("job.queued", { time: duration(remaining(job, at)) })
-        : t("job.waitingModel", { scale: String(job.options.scale) });
+        : t("job.waitingModel");
     case "loading":
       if (s.downloaded !== undefined && s.downloaded < 100) return t("job.downloadingModel", { percent: String(s.downloaded) });
       if (!job.info.image) return t("job.loading");
@@ -377,7 +377,7 @@ function ModelCard(props: { model: Model }) {
       case "paused":
         return t("model.pausedTitle");
       default:
-        return t("model.needTitle", { scale: String(scale) });
+        return t("model.needTitle");
     }
   };
   const line = () => {
@@ -388,7 +388,7 @@ function ModelCard(props: { model: Model }) {
       case "missing":
         return s.done > 0
           ? t("model.partial", { done: gigabytes(s.done), total: gigabytes(totalBytes) })
-          : t("model.needBody", { scale: String(scale), size: gigabytes(totalBytes) });
+          : t("model.needBody", { size: gigabytes(totalBytes) });
       case "downloading": {
         const left = s.bytesPerSecond > 0 ? t("model.left", { time: duration((totalBytes - s.done) / s.bytesPerSecond) }) : "";
         return t("model.progress", { done: gigabytes(s.done), total: gigabytes(totalBytes), speed: (s.bytesPerSecond / 1e6).toFixed(0) }) + left;
@@ -426,10 +426,10 @@ function ModelCard(props: { model: Model }) {
   );
 }
 
-/** Scales new tasks take or queued tasks wait on. */
-const neededScales = computed(() => {
+/** Whether a new or queued task runs on the RelayVSR model, at either scale. */
+const needsModel = computed(() => {
   const options = [defaults(), ...jobs().filter((j) => j.state.kind === "queued").map((j) => j.options)];
-  return new Set<number>(options.filter((o) => o.model === "relayvsr").map((o) => o.scale));
+  return options.some((o) => o.model === "relayvsr");
 });
 
 function Sidebar() {
@@ -459,7 +459,7 @@ function Sidebar() {
         )}
       </Scroll>
       {models
-        .filter((model) => model.state().kind !== "ready" && neededScales().has(model.scale))
+        .filter((model) => model.state().kind !== "ready" && needsModel())
         .map((model) => <ModelCard model={model} />)}
       {() => (notice() ? (
         <View role="button" onPress={() => notice.set("")} class="mx-2.5 mb-2 flex-row items-start gap-2 rounded-[10px] bg-destructive-soft px-3 py-2">
