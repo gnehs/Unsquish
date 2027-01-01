@@ -9,9 +9,12 @@ import { cancel, modelReady, now, progress, remaining, retry, type Job } from ".
 
 /** The job's own colors behind its frame, softened under the page's. */
 export function Ambient(props: { job: () => Job }) {
+  // The job changes at every progress event, and what a condition shows is built anew whenever what
+  // it reads changes: read straight from the job, the backdrop would fade in again each time.
+  const src = computed(() => props.job().ambient);
   return (
     <View class="absolute inset-0 overflow-hidden bg-canvas" style={{ pointerEvents: "none" }}>
-      {props.job().ambient ? <Backdrop src={fileUrl(props.job().ambient!)} /> : null}
+      {src() ? <Backdrop src={fileUrl(src()!)} /> : null}
     </View>
   );
 }

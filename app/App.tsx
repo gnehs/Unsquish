@@ -272,11 +272,12 @@ function sizes(job: Job) {
 }
 
 function Thumbnail(props: { job: () => Job }) {
-  const kind = () => props.job().state.kind;
+  const kind = computed(() => props.job().state.kind);
+  const still = computed(() => props.job().thumbnail);
   return (
     <View class="w-16 h-10 rounded-[5px] bg-fill overflow-hidden border border-border">
-      {props.job().thumbnail ? (
-        <Image src={fileUrl(props.job().thumbnail!)} class="absolute inset-0 object-cover" />
+      {still() ? (
+        <Image src={fileUrl(still()!)} class="absolute inset-0 object-cover" />
       ) : (
         <View class="flex-1 items-center justify-center">
           <Icon name={props.job().info.image ? "image" : "film"} size={16} />
@@ -305,7 +306,8 @@ function JobRow(props: { job: () => Job }) {
       kind() !== "loading" && kind() !== "running" && { label: t("job.remove"), onSelect: () => remove(job().id) },
     ];
   const arrival = createMotion({ enter: "fadeInUp", delay: wave(), duration: 300 });
-  const busy = () => kind() === "running" || kind() === "loading";
+  // Computed, so progress moves the one bar rather than replacing it.
+  const busy = computed(() => kind() === "running" || kind() === "loading");
   return (
     <View
       role="button"
@@ -519,15 +521,16 @@ function JobView(props: { id: string }) {
   let last = untracked(() => jobs().find((j) => j.id === props.id)!);
   const job = computed(() => (last = jobs().find((j) => j.id === props.id) ?? last));
   const done = computed(() => job().state.kind === "done");
+  const warning = computed(() => (job().state.kind === "loading" || job().state.kind === "running" ? job().warning : null));
   return (
     <>
       <Ambient job={job} />
       {() => (done() ? <Finished job={job} /> : <Live job={job} />)}
-      {job().warning && (job().state.kind === "loading" || job().state.kind === "running") ? (
+      {warning() ? (
         <View class="absolute left-5 right-5 bottom-[100px] items-center" style={{ pointerEvents: "none" }}>
           <View class="max-w-[520px] flex-row items-center gap-2.5 rounded-[16px] corner-squircle px-3.5 py-2.5" style={glass("panel")}>
             <Icon name="alert" size={15} color="warning" />
-            <Text class="shrink text-[11px] leading-4 text-foreground">{job().warning!}</Text>
+            <Text class="shrink text-[11px] leading-4 text-foreground">{warning()!}</Text>
           </View>
         </View>
       ) : null}
@@ -551,6 +554,7 @@ function JobToolbar(props: { job: () => Job; children?: JSX.Element }) {
 function Live(props: { job: () => Job }) {
   const { job } = props;
   const hasPreview = computed(() => job().preview !== null);
+  const still = computed(() => job().thumbnail);
   const compare = createCompare({ id: untracked(job).id, input: () => job().preview!.input, output: () => job().preview!.output, aspect: () => job().info.width / job().info.height, label: () => modelName(job()) });
   return (
     <>
@@ -558,7 +562,7 @@ function Live(props: { job: () => Job }) {
         <compare.Stage />
       ) : (
         <Framed job={job}>
-          {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="absolute inset-0 object-cover" /> : null}
+          {still() ? <Image src={fileUrl(still()!)} class="absolute inset-0 object-cover" /> : null}
         </Framed>
       )}
       <JobToolbar job={job}>{hasPreview() ? <compare.Tools /> : null}</JobToolbar>

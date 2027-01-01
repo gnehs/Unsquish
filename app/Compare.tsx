@@ -181,14 +181,25 @@ export function createCompare(props: { id: string; input: () => string; output: 
     );
   };
 
-  // `src` is read inside the attribute, so a new preview swaps the image without rebuilding the pane.
-  const frame = (box: Box, src: () => string, shadow = false) => (
-    <Image
-      src={fileUrl(src())}
-      class="absolute object-fill"
-      style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom(), ...(shadow ? { boxShadow: frameShadow(1 / zoom()) } : {}) }}
-    />
-  );
+  // `src` is read inside the attributes, so a new preview swaps the image without rebuilding the pane.
+  const frame = (box: Box, src: () => string, shadow = false) => {
+    // The one before stays until the new one is decoded; the frame would be blank for a moment otherwise.
+    let shown: string | undefined;
+    let before: string | undefined;
+    const placeholder = computed(() => {
+      const next = fileUrl(src());
+      if (next !== shown) [before, shown] = [shown, next];
+      return before;
+    });
+    return (
+      <Image
+        src={fileUrl(src())}
+        placeholder={placeholder()}
+        class="absolute object-fill"
+        style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom(), ...(shadow ? { boxShadow: frameShadow(1 / zoom()) } : {}) }}
+      />
+    );
+  };
   const box = () => fit(size(), aspect());
 
   const Split = () => (
