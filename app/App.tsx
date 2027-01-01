@@ -145,7 +145,7 @@ function ShrinkEach(props: { files: Shrinkable[]; changed: Signal<Shrinkable | n
   return (
     <View class="gap-2">
       <Text class="text-[13px] text-popover-foreground">{t("add.shrinkTo")}</Text>
-      <Scroll class="max-h-[280px] rounded-[10px] bg-grouped">
+      <Scroll class="max-h-[280px] rounded-[10px] bg-muted">
         <View class="px-3">
           {files.map((file, index) => (
             <View class={`py-2.5 ${index < files.length - 1 ? "border-b border-border" : ""}`}>
@@ -515,7 +515,7 @@ function DropZone() {
           <Text class="text-[22px] font-bold text-foreground">{dragging() ? t("empty.drop") : t("empty.title")}</Text>
           <Text class="text-[13px] leading-5 text-center text-muted-foreground">{t("empty.body")}</Text>
         </View>
-        <Button label={t("empty.choose")} variant="primary" size="lg" onPress={chooseFiles} />
+        <Button label={t("empty.choose")} variant="primary" size="lg" glass onPress={chooseFiles} />
         <View class="flex-row items-center gap-2">
           <Text class="text-[11px] text-muted-foreground">{encoder()}</Text>
           <Text class="text-[11px] text-primary" onPress={() => settingsOpen.set(true)}>{t("empty.change")}</Text>
@@ -579,7 +579,7 @@ function Live() {
                       ? job().info.image ? t("live.image") : t("live.waiting")
                       : status(job(), now())}
                 </Text>
-                {stopped ? <Button label={t("job.retry")} icon="retry" size="lg" onPress={() => retry(job().id)} /> : null}
+                {stopped ? <Button label={t("job.retry")} icon="retry" size="lg" glass onPress={() => retry(job().id)} /> : null}
               </>
             );
           }}

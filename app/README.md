@@ -54,10 +54,17 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
 
 The interface text lives in `locales/app.yml`, one entry per key with its English and Traditional
 Chinese text. The colors are the `theme` in `nsh.json`, light and dark, with a few tokens of the
-app's own (`canvas`, `fill`, `segment`, `track`, `grouped`, `glass`, `tertiary`). The grays are
-neutral, as the system's are, and the brand purple is the only tint. The toolbar's controls sit
-on Liquid Glass on macOS 26 and later, and on a translucent fill before it; the icons are the SVGs in `icons/`, tinted
-with opaque theme colors.
+app's own (`canvas`, `fill`, `segment`, `track`, `grouped`, `glass` and the `glass-*` tints,
+`tertiary`). The grays are neutral, as the system's are, and the brand purple is the only tint. The
+icons are the SVGs in `icons/`, tinted with opaque theme colors.
+
+What floats is Liquid Glass on macOS 26 and later: the toolbar's controls, menus, help tags,
+questions, the page's main button, and the labels and handle over a comparison. `glass.ts` lists
+these surfaces, following
+[nsh's design guide](https://github.com/longbridge/nsh/blob/main/website/docs/design-guides.md#liquid-glass-and-macos-style-interfaces):
+a surface's color is its glass's tint, never a background, which would flatten the glass. Pages,
+cards and Settings stay plain fills. Before macOS 26, and while another app is in front (macOS then
+drops the tint), the same surfaces are a fill over a blur.
 
 ## Running it
 
@@ -83,6 +90,8 @@ cd app && nsh run
 ```
 
 ## Testing
+
+`nsh test glass.test.tsx` holds the glass's styles; it runs headless and needs nothing else.
 
 `scripts/batch-test.sh` runs a batch of two clips, at x4 and x2, through the app on the macOS
 host, then checks that both videos have the expected size, frame count and audio. It needs the

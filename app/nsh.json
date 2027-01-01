@@ -109,6 +109,16 @@
         "glow": "#7c4dff24",
         "grouped": "#f5f5f5",
         "glass": "#ffffffcc",
+        "glass-menu": "#ffffff57",
+        "glass-panel": "#ffffff52",
+        "glass-control": "#ffffff8f",
+        "glass-primary": "#7c4dffe0",
+        "glass-accent-label": "#7c4dffc7",
+        "glass-label": "#16151ab8",
+        "glass-knob": "#ffffff8f",
+        "glass-line": "#00000029",
+        "glass-shine": "#ffffff00",
+        "glass-shadow": "#0000001a",
         "tertiary": "#b4b4b8"
       },
       "dark": {
@@ -154,6 +164,16 @@
         "glow": "#9a74ff33",
         "grouped": "#ffffff0d",
         "glass": "#3a3a3ccc",
+        "glass-menu": "#2c2c2c6b",
+        "glass-panel": "#2c2c2c94",
+        "glass-control": "#ffffff14",
+        "glass-primary": "#9a74ffe0",
+        "glass-accent-label": "#7c4dffc7",
+        "glass-label": "#16151ab8",
+        "glass-knob": "#ffffff8f",
+        "glass-line": "#0000007a",
+        "glass-shine": "#ffffff24",
+        "glass-shadow": "#0000006b",
         "tertiary": "#5c5c60"
       }
     }

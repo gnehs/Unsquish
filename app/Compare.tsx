@@ -1,5 +1,6 @@
 import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent, type Point } from "nsh";
 import { t } from "nsh/i18n";
+import { glass } from "./glass";
 import { Segmented, compact, icons } from "./ui";
 
 export type CompareMode = "split" | "swipe";
@@ -40,8 +41,8 @@ function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; 
   };
   return (
     <View
-      class={`absolute rounded-full px-2.5 py-1 ${props.accent ? "bg-primary" : ""}`}
-      style={{ ...inset(), ...(props.accent ? {} : { backgroundColor: "#16151ab8", backdropFilter: "blur(12px)" }) }}
+      class="absolute rounded-full px-2.5 py-1"
+      style={{ ...inset(), ...glass(props.accent ? "accentLabel" : "label") }}
     >
       <Text class="text-[11px] font-semibold text-white">{props.text}</Text>
     </View>
@@ -259,8 +260,8 @@ export function createCompare(props: { input: () => string; output: () => string
                 <View class="absolute top-0 bottom-0 bg-white" style={{ left: at() - unit(), width: 2 * unit(), cursor: "ew-resize", boxShadow: "0 0 0 0.5px #00000040, 0 0 8px #00000040" }} />
                 <View
                   testID="swipe-handle"
-                  class="absolute flex-row items-center justify-center rounded-full bg-white"
-                  style={{ left: at() - 18 * unit(), top: middle() - 18 * unit(), width: 36 * unit(), height: 36 * unit(), cursor: "ew-resize", boxShadow: "0 0 0 0.5px #00000026, 0 2px 6px #00000033, 0 8px 20px #00000026" }}
+                  class="absolute flex-row items-center justify-center rounded-full"
+                  style={{ ...glass("knob"), left: at() - 18 * unit(), top: middle() - 18 * unit(), width: 36 * unit(), height: 36 * unit(), cursor: "ew-resize", boxShadow: `0 0 0 ${0.5 * unit()}px #00000026, 0 ${2 * unit()}px ${6 * unit()}px #00000033, 0 ${8 * unit()}px ${20 * unit()}px #00000026` }}
                 >
                   <Image src={icons.chevronLeft as ImageAsset} style={{ width: 13 * unit(), height: 13 * unit(), marginRight: -2 * unit(), tintColor: "#3b3944" }} />
                   <Image src={icons.chevronRight as ImageAsset} style={{ width: 13 * unit(), height: 13 * unit(), marginLeft: -2 * unit(), tintColor: "#3b3944" }} />

@@ -1,5 +1,6 @@
-import { signal, computed, untracked, platform, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
+import { signal, computed, untracked, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
 import { Select, Tooltip, Dialog } from "nsh/base";
+import { glass } from "./glass";
 
 import plus from "./icons/plus.svg";
 import settings from "./icons/settings.svg";
@@ -48,7 +49,7 @@ export function Icon(props: { name: IconName; size?: number; color?: Color }) {
 /** A hint shown while the pointer rests on a control, as the system's help tags look. */
 export function Tip(props: { text: string }) {
   return (
-    <Tooltip placement="bottom" offset={6} class="rounded-md border border-border bg-popover px-2 py-[3px] shadow-md">
+    <Tooltip placement="bottom" offset={6} class="rounded-full px-2.5 py-[3px]" style={glass("menu")}>
       <Text class="text-[11px] text-popover-foreground">{props.text}</Text>
     </Tooltip>
   );
@@ -90,6 +91,8 @@ export function Button(props: {
   testID?: string;
   disabled?: boolean;
   tooltip?: string;
+  /** Liquid Glass in place of a fill: for an action on the page itself, never inside a glass panel. */
+  glass?: boolean;
 }) {
   const variant = () => props.variant ?? "secondary";
   const size = sizes[props.size ?? "sm"];
@@ -100,7 +103,8 @@ export function Button(props: {
       accessibilityLabel={props.label ?? props.tooltip}
       tooltip={props.tooltip ? <Tip text={props.tooltip} /> : undefined}
       onPress={() => !props.disabled && props.onPress()}
-      class={`flex-row items-center justify-center gap-1.5 transition-colors duration-100 ${size.box} ${props.label ? "" : size.square} ${props.disabled ? "bg-muted" : surfaces[variant()]}`}
+      class={`flex-row items-center justify-center gap-1.5 transition-colors duration-100 ${size.box} ${props.label ? "" : size.square} ${props.glass ? "" : props.disabled ? "bg-muted" : surfaces[variant()]}`}
+      style={props.glass ? glass(variant() === "primary" ? "primary" : "control", !props.disabled) : undefined}
     >
       {props.icon ? <Icon name={props.icon} size={size.icon} color={props.disabled ? "tertiary" : inks[variant()]} /> : null}
       {props.label ? (
@@ -115,29 +119,28 @@ export function Button(props: {
 /** The window is too narrow for the toolbar's labels and the status bar's detail. */
 export const compact = computed(() => windowSize().width < 1080);
 
-/** macOS 26 and later draw Liquid Glass; earlier systems get a translucent fill and a hairline. */
-const liquid = platform.os === "macos" && Number.parseInt(platform.version) >= 26;
-const glassFallback = liquid ? "" : "bg-glass border border-border shadow-sm";
-
-/** A toolbar item's capsule, 36 points tall as the system's toolbar controls are. */
-export function Glass(props: { children: JSX.Element; class?: string; interactive?: boolean }) {
+/** A capsule several toolbar items share, 36 points tall as the system's toolbar controls are. */
+export function Glass(props: { children: JSX.Element; class?: string }) {
   return (
-    <View
-      class={`h-9 flex-row items-center rounded-full ${glassFallback} ${props.class ?? ""}`}
-      style={{ glassEffect: props.interactive ? "regular interactive" : "regular", backdropFilter: "blur(20px)" }}
-    >
+    <View class={`h-9 flex-row items-center rounded-full ${props.class ?? ""}`} style={glass("control")}>
       {props.children}
     </View>
   );
 }
 
-/** A button of the toolbar: a glyph on its own glass. */
+/** A glyph on glass of its own: a button of the toolbar, or a panel's close button. */
 export function ToolbarButton(props: { icon: IconName; tooltip: string; testID?: string; onPress: () => void }) {
   return (
-    <View role="button" testID={props.testID} accessibilityLabel={props.tooltip} tooltip={<Tip text={props.tooltip} />} onPress={props.onPress}>
-      <Glass interactive class="w-9 justify-center">
-        <Icon name={props.icon} size={16} color="foreground" />
-      </Glass>
+    <View
+      role="button"
+      testID={props.testID}
+      accessibilityLabel={props.tooltip}
+      tooltip={<Tip text={props.tooltip} />}
+      onPress={props.onPress}
+      class="size-9 items-center justify-center rounded-full"
+      style={glass("control", true)}
+    >
+      <Icon name={props.icon} size={16} color="foreground" />
     </View>
   );
 }
@@ -240,8 +243,8 @@ export function Dropdown<T extends string>(props: {
   value: () => T;
   onChange: (value: T) => void;
 }) {
-  const popup = "rounded-[10px] border border-border bg-popover p-[5px] shadow-lg";
-  const row = "rounded-md px-2.5 py-1 text-[13px] text-popover-foreground focus:bg-primary focus:text-primary-foreground";
+  const popup = "rounded-[13px] corner-squircle p-[5px]";
+  const row = "rounded-[8px] px-2.5 py-1 text-[13px] text-popover-foreground focus:bg-primary focus:text-primary-foreground";
   const look = untracked(props.items).some((i) => i.details)
     ? {
         // The popup is only as wide as the titles unless told, and over the trigger it ignores `align`.
@@ -272,6 +275,7 @@ export function Dropdown<T extends string>(props: {
         </View>
       }
       {...look}
+      popupStyle={glass("menu")}
     />
   );
 }
@@ -358,7 +362,7 @@ export function Prompt() {
         const q = question();
         if (!q) return null;
         return (
-          <View class="w-[360px] gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-lg">
+          <View class="w-[360px] gap-4 rounded-[22px] corner-squircle p-5" style={glass("panel")}>
             <View class="gap-1">
               <Text class="text-[15px] font-bold text-popover-foreground">{q.title}</Text>
               {q.description ? <Text class="text-[13px] leading-5 text-muted-foreground">{q.description}</Text> : null}

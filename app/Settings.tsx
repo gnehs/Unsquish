@@ -2,7 +2,7 @@ import { signal, effect, View, Text, Scroll } from "nsh";
 import { t } from "nsh/i18n";
 import { revealPath } from "nsh/desktop";
 import fs from "fs/promises";
-import { Icon, Button, Segmented, Dropdown, Group, Row, Bar, ask, type IconName } from "./ui";
+import { Icon, Button, ToolbarButton, Segmented, Dropdown, Group, Row, Bar, ask, type IconName } from "./ui";
 import { language, appearance, defaults, setLanguage, setAppearance, setDefaults, settingsOpen, type Appearance, type Language } from "./preferences";
 import { models, weightsDir, freeBytes, type Model } from "./weights";
 import type { Encoder, Decoder } from "./queue";
@@ -248,10 +248,10 @@ function Models() {
 /** A panel over the main window: Escape, a press beside it or its close button closes it. */
 export function Settings() {
   return (
-    <View class="w-[640px] h-[560px] max-h-full overflow-hidden rounded-[14px] border border-border bg-background shadow-lg">
+    <View class="w-[640px] h-[560px] max-h-full overflow-hidden rounded-[22px] corner-squircle border border-border bg-background shadow-lg">
       <View class="h-[68px] items-center justify-end pb-2 border-b border-border">
         <View class="absolute top-2.5 right-2.5">
-          <Button icon="x" variant="ghost" size="md" tooltip={t("settings.close")} testID="close-settings" onPress={() => settingsOpen.set(false)} />
+          <ToolbarButton icon="x" tooltip={t("settings.close")} testID="close-settings" onPress={() => settingsOpen.set(false)} />
         </View>
         <View class="flex-row gap-0.5">
           {tabs.map((item) => {
