@@ -641,6 +641,8 @@ function Main() {
         onOpenChange={(e) => settingsOpen.set(e.open)}
         backdropClass="bg-[#00000026]"
         class="flex-1 items-center justify-center p-6"
+        // The popup fills the window over the backdrop, whose presses close it: only the panel takes them.
+        style={{ pointerEvents: "box-none" }}
       >
         <Settings />
       </Dialog>

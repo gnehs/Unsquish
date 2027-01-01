@@ -102,6 +102,9 @@ cd app && nsh run
 `nsh test glass.test.tsx` holds the glass's styles and `nsh test frame.test.tsx` where the frame
 goes; both run headless and need nothing else.
 
+`nsh test settings.test.tsx --target macos` holds what closes Settings and where its tabs stay. It
+runs in a window, as it presses beside the panel.
+
 `scripts/batch-test.sh` runs a batch of two clips, at x4 and x2, through the app on the macOS
 host, then checks that both videos have the expected size, frame count and audio. It needs the
 model downloaded by the app first: the test host has no data directory, so the script names the
