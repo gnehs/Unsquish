@@ -319,8 +319,10 @@ export function Bar(props: { value: number; tone?: "primary" | "success" | "dest
   return (
     <View class={`w-full rounded-full bg-track overflow-hidden ${props.busy ? "animate-pulse motion-reduce:animate-none" : ""}`} style={{ height: h }}>
       <View
-        class={`rounded-full ${fills[props.tone ?? "primary"]}`}
-        style={{ height: h, width: `${Math.max(0, Math.min(100, props.value))}%`, transitionProperty: reduceMotion() ? "none" : "all", transitionDuration: 400, transitionTimingFunction: "ease-out" }}
+        class={`absolute w-full rounded-full ${fills[props.tone ?? "primary"]}`}
+        // Slid in from beside the track: nsh moves a transform over time, but a width at once. A new
+        // bar's transform starts from none, so that has to be the empty bar.
+        style={{ height: h, left: "-100%", transform: `translateX(${Math.max(0, Math.min(100, props.value))}%)`, transitionProperty: reduceMotion() ? "none" : "transform", transitionDuration: 400, transitionTimingFunction: "ease-out" }}
       />
     </View>
   );
