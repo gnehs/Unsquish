@@ -29,9 +29,9 @@ progress to show. Every line is instant when the user asks for less motion.
 | Progress | The bar eases to its new value, 400 ms; numbers do not move, they change every second |
 | A frame is zoomed | The toolbar's edge blurs in, 200 ms; the picture follows the fingers |
 | A button is pressed | Shrinks to 0.97, a round one to 0.95, 100 ms |
-| A segment is chosen | One thumb slides to it on a spring |
+| A segment is chosen | One thumb slides to it, 320 ms, settling softly |
 | A question or Settings opens | Rises 10 points from 0.97 on a spring as the page dims; leaves by fading |
-| A Settings tab is chosen | The panel springs to the height the tab needs |
+| A Settings tab is chosen | The panel grows or shrinks downward to the height the tab needs, 380 ms; its top and the tabs stay put |
 | A menu opens or closes | Grows from and shrinks to 0.97 |
 
 `motion.ts` has what these share: `glide` for a value that a hand can take over, `springing` for a

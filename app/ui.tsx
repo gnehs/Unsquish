@@ -1,7 +1,7 @@
-import { signal, computed, createMotion, reduceMotion, untracked, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens, type ViewStyle } from "nsh";
+import { signal, computed, createMotion, effect, reduceMotion, untracked, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens, type ViewStyle } from "nsh";
 import { Select, Tooltip, Dialog } from "nsh/base";
 import { glass } from "./glass";
-import { springing } from "./motion";
+import { glide } from "./motion";
 
 import plus from "./icons/plus.svg";
 import settings from "./icons/settings.svg";
@@ -182,17 +182,22 @@ export function Segmented<T extends string | number>(props: {
   const toolbar = props.size === "toolbar";
   // Where each option sits, so the thumb slides between them rather than jumping.
   const slots = signal<{ x: number; width: number }[]>([]);
-  const thumb = () => slots()[props.options.findIndex((o) => o.value === props.value())];
+  const thumb = computed(() => slots()[props.options.findIndex((o) => o.value === props.value())]);
+  const left = signal(0);
+  const width = signal(0);
+  let placed = false;
+  effect(() => {
+    const slot = thumb();
+    if (!slot) return;
+    glide(left, slot.x, placed ? 320 : 0);
+    glide(width, slot.width, placed ? 320 : 0);
+    placed = true;
+  });
   const items = (
     <>
       <View
         class={`absolute rounded-full ${look.thumb}`}
-        style={{
-          left: thumb()?.x ?? 0,
-          width: thumb()?.width ?? 0,
-          opacity: thumb() ? 1 : 0,
-          ...springing("all", 520, 38),
-        }}
+        style={{ left: left(), width: width(), opacity: thumb() ? 1 : 0 }}
       />
       {props.options.map((option, index) => {
         const on = () => props.value() === option.value;
