@@ -60,7 +60,7 @@ struct Args {
     seed: u64,
     start_frame: usize,
     max_frames: Option<usize>,
-    /// Output size over input size, and the model that makes it: each scale has its own.
+    /// Output size over input size. RelayVSR's model only makes 4x, which 2 halves.
     scale: usize,
     model: ModelKind,
     encoder: Encoder,
@@ -255,19 +255,14 @@ impl Previews {
 }
 
 /// GPU memory MLX holds at its peak while upscaling one image, in GiB: lines through runs on an
-/// M5 Pro with int8 Wan (2x model: 10.0, 13.0 and 22.2 GiB at 1920x1080, 2560x1440 and
-/// 3840x2160; 4x: 22.1, 35.0, 41.6 and 67.0 GiB at 1920x1080, 2560x1440, 2832x1592 and
+/// M5 Pro with int8 Wan (22.1, 35.0, 41.6 and 67.0 GiB at 1920x1080, 2560x1440, 2832x1592 and
 /// 3840x2160). The process's own peak stops following it past about 48 GiB, where MLX starts
 /// to release its buffer cache. Without neural accelerators Wan keeps its bfloat16 weights,
-/// 4.1 GiB more at either scale (the 540p demo clip on an M5 Pro, `RELAYVSR_PORTABLE=1`).
-fn image_peak_gib(scale: usize, width: usize, height: usize) -> f64 {
+/// 4.1 GiB more (the 540p demo clip on an M5 Pro, `RELAYVSR_PORTABLE=1`).
+fn image_peak_gib(width: usize, height: usize) -> f64 {
     let megapixels = (width * height) as f64 / 1e6;
     let weights = if neural_accelerators() { 0.0 } else { 4.1 };
-    weights
-        + match scale {
-            2 => 6.0 + 2.0 * megapixels,
-            _ => 7.2 + 7.2 * megapixels,
-        }
+    weights + 7.2 + 7.2 * megapixels
 }
 
 /// Past this share of the installed memory an image still finishes, but slower, with other
@@ -284,16 +279,15 @@ struct ImageTooLarge {
     needed_gb: f64,
     installed_gb: f64,
     fits_megapixels: f64,
-    scale: usize,
     size: (usize, usize),
 }
 
 impl std::fmt::Display for ImageTooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let Self { needed_gb, installed_gb, fits_megapixels, scale, size: (w, h) } = self;
+        let Self { needed_gb, installed_gb, fits_megapixels, size: (w, h) } = self;
         write!(
             f,
-            "a {w}x{h} image needs about {needed_gb:.0} GB of memory on the {scale}x model, more than this Mac's \
+            "a {w}x{h} image needs about {needed_gb:.0} GB of memory, more than this Mac's \
 {installed_gb:.0} GB allows; images up to about {fits_megapixels:.1} megapixels fit"
         )
     }
@@ -321,7 +315,6 @@ fn installed_gib() -> Option<f64> {
 /// tiles there are. Refuse the image when its largest tile would still need more than
 /// `MEMORY_LIMIT`, saying how large an image fits, and flag one past `MEMORY_TIGHT`.
 fn plan_tiles(
-    scale: usize,
     width: usize,
     height: usize,
     forced: Option<(usize, usize)>,
@@ -331,14 +324,14 @@ fn plan_tiles(
         (Some((cols, rows)), _) => Grid::new(width, height, cols, rows)
             .ok_or(format!("a {width}x{height} image cannot be cut in {cols}x{rows} tiles: they would be too narrow"))?,
         (None, Some(installed)) => {
-            Grid::smallest(width, height, |w, h| image_peak_gib(scale, w, h) <= MEMORY_TIGHT * installed)
+            Grid::smallest(width, height, |w, h| image_peak_gib(w, h) <= MEMORY_TIGHT * installed)
                 .unwrap_or_else(|| Grid::finest(width, height))
         }
         (None, None) => Grid::whole(width, height),
     };
     let Some(installed) = installed else { return Ok((grid, None)) };
     let (w, h) = grid.largest();
-    let needed = image_peak_gib(scale, w, h);
+    let needed = image_peak_gib(w, h);
     if needed <= MEMORY_TIGHT * installed {
         return Ok((grid, None));
     }
@@ -346,10 +339,10 @@ fn plan_tiles(
         return Ok((grid, Some(MemoryTight { needed_gb: needed, installed_gb: installed })));
     }
     // An estimate: the megapixels one tile fits, times the most tiles an image is cut in.
-    let base = image_peak_gib(scale, 0, 0);
-    let per_tile = (MEMORY_LIMIT * installed - base) / (image_peak_gib(scale, 1000, 1000) - base);
+    let base = image_peak_gib(0, 0);
+    let per_tile = (MEMORY_LIMIT * installed - base) / (image_peak_gib(1000, 1000) - base);
     let fits = (per_tile * (tile::MAX_SIDE * tile::MAX_SIDE) as f64).max(0.0);
-    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, scale, size: (width, height) }.into())
+    Err(ImageTooLarge { needed_gb: needed, installed_gb: installed, fits_megapixels: fits, size: (width, height) }.into())
 }
 
 /// Frames sampled across a video to find its black bars.
@@ -390,17 +383,16 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         (n, max) => n.or(max),
     };
     let scale = args.scale;
-    // The weights folder holds `wan.safetensors` and `flash.safetensors` (4x) and
-    // `wan_x2.safetensors` and `flash_x2.safetensors` (2x). Each scale runs only its own model.
-    let suffix = if scale == 2 { "_x2" } else { "" };
-    let [wan_path, flash_path] = ["wan", "flash"].map(|name| args.weights.join(format!("{name}{suffix}.safetensors")));
+    // RelayVSR's frames are 4x at either scale, and the writers resize them to `scale`.
+    let model_scale = if args.model == ModelKind::RelayVsr { 4 } else { scale };
+    let [wan_path, flash_path] = ["wan", "flash"].map(|name| args.weights.join(format!("{name}.safetensors")));
     let missing = [&wan_path, &flash_path].into_iter().find(|path| !path.exists());
     if let (ModelKind::RelayVsr, Some(missing)) = (args.model, missing) {
-        return Err(format!("the {scale}x model is not installed: {} is missing", missing.display()).into());
+        return Err(format!("the RelayVSR model is not installed: {} is missing", missing.display()).into());
     }
     let grid = match &image {
         Some(_) if args.model == ModelKind::RelayVsr => {
-            let (grid, tight) = plan_tiles(scale, info.width, info.height, args.tiles)?;
+            let (grid, tight) = plan_tiles(info.width, info.height, args.tiles)?;
             if let Some(MemoryTight { needed_gb, installed_gb }) = tight {
                 reporter.event(
                     json!({"event": "warning", "code": "memory_tight", "needed_gb": needed_gb.round(), "installed_gb": installed_gb.round()}),
@@ -460,11 +452,12 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         }
     };
 
+    let frame = (model_scale * info.width, model_scale * info.height);
     let size = (scale * info.width, scale * info.height);
     let profile = image.as_ref().and_then(|image| image.profile.clone());
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
         Some(image) => {
-            let writer = ImageWriter::create(&args.output, &args.input, &image, scale)?;
+            let writer = ImageWriter::create(&args.output, &args.input, &image, model_scale, scale)?;
             (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(writer))
         }
         None => {
@@ -477,7 +470,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
                 start_seconds: info.time_of(args.start_frame),
                 duration_seconds: args.max_frames.map(|n| info.time_of(args.start_frame + n) - info.time_of(args.start_frame)),
             });
-            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, size, &info, args.start_frame, audio, args.encoder)?))
+            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, frame, size, &info, args.start_frame, audio, args.encoder)?))
         }
     };
     let mut previews = match &args.preview_dir {
@@ -492,7 +485,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
                 reporter: reporter.clone(),
                 input_size: (info.width, info.height),
                 profile,
-                scale,
+                scale: model_scale,
             })
         }
         None => None,
@@ -517,7 +510,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     let mut emit = |Upscaled { index, rgb: picture, repeated }| -> relayvsr::error::Result<()> {
         done += 1;
         let input = uncut.recv().expect("every frame the models upscale was read");
-        let Composed { rgb: output, bars_lit } = crop.compose(&input, picture, scale);
+        let Composed { rgb: output, bars_lit } = crop.compose(&input, picture, model_scale);
         if bars_lit && !warned_bars {
             warned_bars = true;
             reporter.event(

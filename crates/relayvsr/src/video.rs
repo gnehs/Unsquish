@@ -438,17 +438,18 @@ pub struct FrameWriter {
 }
 
 impl FrameWriter {
-    /// Frames of `size` (width, height), with the color and the timing of `source`'s from
-    /// `start_frame` on.
+    /// Frames of `frame` size (width, height) are written at `size`, resized with Lanczos when the
+    /// two differ, with the color and the timing of `source`'s from `start_frame` on.
     pub fn create(
         output: &Path,
+        frame: (usize, usize),
         size: (usize, usize),
         source: &VideoInfo,
         start_frame: usize,
         audio: Option<AudioSource>,
         encoder: Encoder,
     ) -> Result<Self> {
-        let (width, height) = size;
+        let (width, height) = frame;
         let partial = output.with_extension("partial.mp4");
         let mut command = Command::new("ffmpeg");
         command.args(["-v", "error", "-y"]);
@@ -474,7 +475,7 @@ impl FrameWriter {
                 .args(["-c:a", if MP4_AUDIO.contains(&audio.codec) { "copy" } else { "aac" }]);
         }
         // 4:2:0 needs even dimensions, which a 2x or 4x upscale always has.
-        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        if !size.0.is_multiple_of(2) || !size.1.is_multiple_of(2) {
             return Err(Error::Video("output size must be even".into()));
         }
         if timed {
@@ -485,8 +486,9 @@ impl FrameWriter {
             "scale=out_color_matrix={}:out_range=tv,setparams=range=tv:colorspace={matrix}:color_primaries={primaries}:color_trc={transfer}",
             source.color.scale_matrix()
         );
+        let filter = if size == frame { to_yuv } else { format!("scale={}:{}:flags=lanczos,{to_yuv}", size.0, size.1) };
         let mut child = command
-            .args(["-vf", &to_yuv])
+            .args(["-vf", &filter])
             .args(encoder.args(source.color.is_hdr()))
             .args(["-movflags", "+faststart", "-f", "mp4"])
             .arg(&partial)
@@ -793,6 +795,8 @@ fn bilinear_row(plane: &[u8], width: usize, scale: usize, y: usize) -> Vec<u8> {
 /// [`FrameWriter`], the file appears at its final path only once it is complete.
 pub struct ImageWriter {
     output: PathBuf,
+    /// The size (width, height) of `rgb`, which is saved at `size`.
+    frame: (usize, usize),
     size: (usize, usize),
     /// The output's size over the source's.
     scale: usize,
@@ -805,15 +809,17 @@ pub struct ImageWriter {
 }
 
 impl ImageWriter {
-    /// For the image at `source`, read as `image`, upscaled `scale` times. Refuses a size that no file
-    /// could hold, so that is known before the upscaling.
-    pub fn create(output: &Path, source: &Path, image: &Image, scale: usize) -> Result<Self> {
+    /// For the image at `source`, read as `image`, upscaled `model_scale` times by the model and
+    /// saved at `scale` times its size. Refuses a size that no file could hold, so that is known
+    /// before the upscaling.
+    pub fn create(output: &Path, source: &Path, image: &Image, model_scale: usize, scale: usize) -> Result<Self> {
         if !is_image(output) {
             return Err(Error::Video(format!("{} needs an image extension such as .png", output.display())));
         }
         let (w, h) = (scale * image.width, scale * image.height);
         let writer = Self {
             output: output.to_owned(),
+            frame: (model_scale * image.width, model_scale * image.height),
             size: (w, h),
             scale,
             alpha_source: image.alpha.then(|| source.to_owned()),
@@ -829,10 +835,16 @@ impl ImageWriter {
     }
 
     pub fn write(&mut self, frame: Vec<u8>) -> Result<()> {
-        if frame.len() != self.size.0 * self.size.1 * 3 || self.rgb.is_some() {
-            return Err(Error::Video("an image takes one frame of the output size".into()));
+        if frame.len() != self.frame.0 * self.frame.1 * 3 || self.rgb.is_some() {
+            return Err(Error::Video("an image takes one frame of the model's size".into()));
         }
-        self.rgb = Some(frame);
+        let by = self.frame.0 / self.size.0;
+        if by > 1 && self.frame.0 * self.frame.1 > MAX_FFMPEG_PIXELS {
+            let (rgb, size) = shrink_by(&frame, self.frame, by);
+            (self.rgb, self.frame) = (Some(rgb), size);
+        } else {
+            self.rgb = Some(frame);
+        }
         Ok(())
     }
 
@@ -860,12 +872,15 @@ impl ImageWriter {
         let (w, h) = self.size;
         let mut command = Command::new("ffmpeg");
         command.args(["-v", "error", "-y"]);
-        let header = image_input(&mut command, self.size, self.profile.as_deref());
+        let header = image_input(&mut command, self.frame, self.profile.as_deref());
+        let resize = if self.frame == self.size { "null".to_owned() } else { format!("scale={w}:{h}:flags=lanczos") };
         if let Some(source) = self.alpha_source.as_ref().filter(|_| !self.is_jpeg()) {
             command.arg("-i").arg(source).args([
                 "-filter_complex",
-                &format!("[0:v]format=rgba[c];[1:v]format=rgba,alphaextract,scale={w}:{h}:flags=lanczos[a];[c][a]alphamerge"),
+                &format!("[0:v]{resize},format=rgba[c];[1:v]format=rgba,alphaextract,scale={w}:{h}:flags=lanczos[a];[c][a]alphamerge"),
             ]);
+        } else {
+            command.args(["-vf", &resize]);
         }
         if self.is_jpeg() {
             command.args(["-q:v", "2"]);
@@ -954,7 +969,7 @@ mod tests {
     fn write_clip(name: &str, times: &[f64], color: Color) -> PathBuf {
         let path = std::env::temp_dir().join(format!("relayvsr-{}-{name}.mp4", std::process::id()));
         let source = VideoInfo { frame_rate: "20".into(), fps: 20.0, times: Some(times.to_vec()), color, ..VideoInfo::image(64, 48) };
-        let mut writer = FrameWriter::create(&path, (64, 48), &source, 0, None, Encoder::X264).unwrap();
+        let mut writer = FrameWriter::create(&path, (64, 48), (64, 48), &source, 0, None, Encoder::X264).unwrap();
         for i in 0..times.len() {
             writer.write(vec![20 * i as u8; 64 * 48 * 3]).unwrap();
         }
@@ -1009,7 +1024,7 @@ mod tests {
         let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=s={w}x{h}"), "-vf", &alpha, "-frames:v", "1"]).arg(&source).status();
         assert!(made.unwrap().success());
         let output = dir.join(name);
-        write(&ImageWriter::create(&output, &source, image, 2).unwrap(), &output, upscaled(image)).unwrap();
+        write(&ImageWriter::create(&output, &source, image, 2, 2).unwrap(), &output, upscaled(image)).unwrap();
         let saved = (read_image(&output).unwrap(), read_alpha(&output).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
         saved
@@ -1043,6 +1058,38 @@ mod tests {
     }
 
     #[test]
+    fn halves_a_frame_twice_the_output_size() {
+        // Black on the left and white on the right, so a crop or a wrong stride shows.
+        let frame: Vec<u8> = (0..256 * 192).flat_map(|i| [if i % 256 < 128 { 0 } else { 255 }; 3]).collect();
+        let edges = |image: &Image| (image.width, image.height, image.rgb[0], image.rgb[127 * 3]);
+        let dir = std::env::temp_dir().join(format!("relayvsr-{}-halved", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let source = dir.join("source.png");
+        let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=s=64x48,format=rgba,colorchannelmixer=aa=0.5", "-frames:v", "1"]).arg(&source).status();
+        assert!(made.unwrap().success());
+        for alpha in [false, true] {
+            let image = Image { width: 64, height: 48, rgb: vec![], alpha, profile: None };
+            let output = dir.join("halved.png");
+            let mut writer = ImageWriter::create(&output, &source, &image, 4, 2).unwrap();
+            writer.write(frame.clone()).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(edges(&read_image(&output).unwrap()), (128, 96, 0, 255));
+            assert_eq!(read_alpha(&output).unwrap().map(|plane| plane.len()), alpha.then_some(128 * 96));
+        }
+
+        let output = dir.join("halved.mp4");
+        let mut writer = FrameWriter::create(&output, (256, 192), (128, 96), &VideoInfo { frame_rate: "20".into(), fps: 20.0, ..VideoInfo::image(64, 48) }, 0, None, Encoder::X264).unwrap();
+        writer.write(frame).unwrap();
+        writer.finish().unwrap();
+        let info = probe(&output).unwrap();
+        let rgb = FrameReader::open(&output, &info, Decoder::Software).unwrap().next().unwrap().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!((info.width, info.height), (128, 96));
+        assert!(rgb[0] < 8 && rgb[127 * 3] > 247, "{} {}", rgb[0], rgb[127 * 3]);
+    }
+
+    #[test]
     fn shrinks_by_the_mean_of_each_block() {
         let rgb: Vec<u8> = (0..5 * 4).flat_map(|i| [(i % 5 * 10) as u8, (i / 5 * 10) as u8, 7]).collect();
         let (small, size) = shrink_by(&rgb, (5, 4), 2);
@@ -1052,7 +1099,7 @@ mod tests {
     #[test]
     fn refuses_an_image_no_file_holds_before_upscaling_it() {
         let image = |width, height| Image { width, height, rgb: vec![], alpha: false, profile: None };
-        let create = |output: &str, image: &Image| ImageWriter::create(Path::new(output), Path::new("in.png"), image, 4);
+        let create = |output: &str, image: &Image| ImageWriter::create(Path::new(output), Path::new("in.png"), image, 4, 4);
         assert!(create("out.png", &image(8064, 6048)).is_ok());
         assert!(create("out.jpg", &image(17_000, 100)).is_err());
         assert!(create("out.png", &image(17_000, 100)).is_ok());

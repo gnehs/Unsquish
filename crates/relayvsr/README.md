@@ -11,7 +11,7 @@ A port of the RelayVSR inference code in `inference/` to Rust on [mlx-rs](https:
 | Wan KV cache, windowed attention, transformer block | Done, relative L2 error 1.1e-3 (block 0) and 2.6e-3 (block 15) against PyTorch bf16 |
 | Wan conditioning, LQ projection, patch embedding, output head, Euler step | Done; over three consecutive 624x360 keyframes the predicted flow is within 1.1e-2 relative L2 (cosine 0.99994) of PyTorch bf16 |
 | Flash decoder | Done; over the first three frames of a 624x360 window the output is within 52 to 54 dB PSNR of PyTorch bf16 |
-| Native 2x model ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) | Done; over the same 624x360 clip the Wan flow is within 9e-3 relative L2 (cosine 0.99996) and the Flash frames within 44 to 52 dB PSNR of PyTorch bf16, and the upscaled clip is 41.1 dB from the PyTorch MPS output |
+| Native 2x model ([lightx2v/RelayVSR_X2](https://huggingface.co/lightx2v/RelayVSR_X2)) | Done in the library, not used by the command; over the same 624x360 clip the Wan flow is within 9e-3 relative L2 (cosine 0.99996) and the Flash frames within 44 to 52 dB PSNR of PyTorch bf16, and the upscaled clip is 41.1 dB from the PyTorch MPS output |
 | Streaming driver, video I/O, command line | Done; a 960x540 clip upscaled by Rust is 41.4 dB from the PyTorch MPS output and 40.6 dB from CUDA, the same as PyTorch MPS against CUDA (40.6 dB) |
 | Int8 on the neural accelerators | Done, the default; the 4x video is 41.46 dB from the PyTorch MPS output against 41.58 dB in bf16 |
 | M1 to M4 (no neural accelerators) | Done; on an M5 with `RELAYVSR_PORTABLE=1` the parity tests pass and the 4x demo video is 41.38 dB from the PyTorch MPS output. Not yet run on an M1 to M4 |
@@ -53,7 +53,7 @@ The whole pipeline on the 80-frame 960x540 clip `inference/clips/demo_540p_5s.mp
 | PyTorch 2.14.1 MPS | 240 s | 27.3 GiB |
 | Rust, first full port | 76.9 s | 22.9 GiB |
 | Rust now, 4x model | 50 s (two runs) | 18.9 GiB |
-| Rust now, native 2x model | 11 to 14 s (two runs) | 9.5 GiB |
+| Rust now, native 2x model (library only) | 11 to 14 s (two runs) | 9.5 GiB |
 
 A short clip pays for more keyframes per frame: 80 frames need 7 Wan keyframes. A long video needs one per 15 frames, so expect about 0.5 s per 540p frame on the 4x model (an estimate from the per-keyframe and per-frame times above, not measured).
 
@@ -80,11 +80,11 @@ The output looks and plays as the source does:
 - **Upright.** A video stored on its side with a rotation tag, as phones store portrait ones, is turned before upscaling, so a 1920x1080 file shown as 1080x1920 comes out 2160x3840 at 2x.
 - **Color.** The output carries the source's matrix, primaries and transfer function. A missing tag is filled in with what macOS assumes: BT.601 for a frame under 720 pixels wide and 576 high, BT.709 otherwise.
 - **HDR.** HLG and PQ videos stay HDR, always as 10-bit HEVC from Apple's encoder whatever `--encoder` says, since QuickTime plays no 10-bit H.264. The models see the HDR signal as 8-bit RGB. Dolby Vision's and HDR10's own metadata is dropped, and preview JPEGs are not tone mapped, so they look flat.
-- **Timing.** When frames come unevenly, as phones and screen recorders write them, or the picture starts after the sound, each frame keeps its own time; sound from before the first frame is left out. Otherwise frames follow the source's average rate, as they also do for VP8 and for RGB output frames of 256 MiB or more.
+- **Timing.** When frames come unevenly, as phones and screen recorders write them, or the picture starts after the sound, each frame keeps its own time; sound from before the first frame is left out. Otherwise frames follow the source's average rate, as they also do for VP8 and when the model's RGB frames, 4x the input at either scale for RelayVSR, take 256 MiB or more.
 
 | Option | Meaning |
 |---|---|
-| `--scale 2\|4` | Output size, and the model that makes it: 2 runs the native 2x model and fails if its files are not in the weights folder. Default 4. |
+| `--scale 2\|4` | Output size. RelayVSR runs its 4x model at either, and 2 halves the output with Lanczos, so it takes as long and as much memory as 4. Default 4. |
 | `--model relayvsr\|balanced\|fast` | What upscales: RelayVSR (default), or one of macOS's own scalers, see [Apple's models](#apples-models). |
 | `--encoder x264\|h264-videotoolbox\|hevc-videotoolbox` | libx264 at CRF 18 (default), or Apple's hardware encoders at constant quality 75. On the 540p demo's 4K output HEVC at quality 75 is 49 dB from the frames against 51 dB for x264, at two thirds of the size. |
 | `--decoder software\|videotoolbox` | Decode the input on the CPU (default) or with Apple's hardware decoder. |
@@ -94,11 +94,11 @@ The output looks and plays as the source does:
 | `--tiles COLSxROWS` | Upscale an image in this many tiles, such as `2x2`, rather than in as few as fit this Mac's memory. `1x1` runs it whole. |
 | `--seed N` | Wan noise seed. Default 42. |
 | `--start-frame N`, `--max-frames N` | Upscale part of the input. |
-| `--weights DIR` | Folder with the 4x model's `wan.safetensors` and `flash.safetensors` and the 2x model's `wan_x2.safetensors` and `flash_x2.safetensors`; only the files for the scale asked for need to be there. Default `inference/weights`. |
+| `--weights DIR` | Folder with the 4x model's `wan.safetensors` and `flash.safetensors`. Default `inference/weights`. |
 | `--progress json` | One JSON event per line on stdout: `start`, `progress` (with `eta` in seconds), `tile` (an image's tiles done, `done` of `total`), `preview`, `done`, `warning` (an image that needs most of the Mac's memory), or `error` before a non-zero exit. |
 | `--preview-dir DIR`, `--preview-interval S` | Every S seconds (default 2), write a before/after JPEG pair of the latest frame to DIR under new names, keeping the last two pairs. |
 
-The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 10 to 11 s against 47 s for the 4x model (two alternating runs each, alone on the GPU, with int8 Wan), and peaks at 9.6 GiB against 18.9 GiB. It is not closer to the source than the 4x model with a Lanczos downscale: with the demo downscaled to 480x270 and upscaled back, it is 32.6 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967), the latter measured with bf16 Wan.
+`--scale 2` halves the 4x model's output rather than run the native 2x model, which the library still loads. The 2x model reads the frame itself where the 4x model reads a 4x bilinear upsample, so it runs on a quarter of the tokens. On the 80-frame 540p demo it takes 10 to 11 s against 47 s for the 4x model (two alternating runs each, alone on the GPU, with int8 Wan), and peaks at 9.6 GiB against 18.9 GiB. But it is further from the source than the 4x model with a Lanczos downscale: with the demo downscaled to 480x270 and upscaled back, it is 32.6 dB PSNR (SSIM 0.950) from the original against 34.5 dB (0.967), the latter measured with bf16 Wan.
 
 The Wan noise comes from MLX's generator, so the output is not bit-identical to the PyTorch pipeline's, which draws it from PyTorch's; the two differ about as much as two PyTorch runs with different seeds.
 
@@ -119,7 +119,7 @@ The 80-frame 540p demo on an M5 Pro, with VideoToolbox decoding and HEVC encodin
 
 | | Fast | Balanced | RelayVSR |
 |---|---|---|---|
-| 2x | 0.6 to 0.7 s | 8.9 to 10.8 s | 14.8 to 15.9 s |
+| 2x | 0.6 to 0.7 s | 8.9 to 10.8 s | 47.7 and 55.4 s (two runs) |
 | 4x | 2.3 to 2.4 s | 10.0 to 11.5 s | 64.1 s (one run, x264, other programs on the GPU) |
 
 Encoding with x264 instead, fast takes 0.9 to 1.0 s at 2x and 3.7 to 3.8 s at 4x. Scaled to 1080p, the clip takes fast 2.1 s at 2x and 9.3 s at 4x (one run each).
@@ -128,7 +128,7 @@ Both leave texture softer than RelayVSR; balanced draws cleaner edges than fast.
 
 | | Lanczos | Fast | Balanced | RelayVSR |
 |---|---|---|---|---|
-| 2x | 41.9 dB | 34.6 dB | 36.4 dB | 32.8 dB |
+| 2x | 41.9 dB | 34.6 dB | 36.4 dB | 34.6 dB |
 | 4x | 31.5 dB | 31.1 dB | 30.9 dB | 31.5 dB |
 
 At 4x, fast runs one 4x pass rather than two 2x passes: two were 27.6 dB from the original at 240x132 input, with false outlines.
@@ -139,20 +139,20 @@ At 4x, fast runs one 4x pass rather than two 2x passes: two were 27.6 dB from th
 cargo run -p relayvsr --release --bin relayvsr -- photo.jpg photo.x4.png
 ```
 
-An input ending in `.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`, `.webp`, `.avif`, `.bmp`, `.tif` or `.tiff` is read as an image, turned upright by its EXIF orientation. It runs as a one-frame stream: Wan draws its keyframe and Flash decodes the frame with that keyframe at both ends of the window. The output's extension picks the format. A PNG keeps the source's transparency, its alpha channel upscaled with Lanczos. A PNG or a JPEG also keeps the source's color profile, such as the Display P3 of an iPhone's photos; a gray or CMYK image comes out as RGB without one, and CMYK colors shift. ffmpeg writes the file up to 150 megapixels for a JPEG and 250 for the rest; macOS's `sips` writes larger ones, to PNG, JPEG, TIFF or HEIC, from a TIFF in the temporary folder that takes 3 bytes a pixel. A 48-megapixel photo at 4x comes out 32256x24192, and its PNG takes about 13 s to save. An image that no file could hold, past about 1400 megapixels or 65535 pixels on a JPEG's side, is refused before it is upscaled. `--scale`, `--seed`, `--weights` and `--progress` work as for a video.
+An input ending in `.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`, `.webp`, `.avif`, `.bmp`, `.tif` or `.tiff` is read as an image, turned upright by its EXIF orientation. It runs as a one-frame stream: Wan draws its keyframe and Flash decodes the frame with that keyframe at both ends of the window. The output's extension picks the format. A PNG keeps the source's transparency, its alpha channel upscaled with Lanczos. A PNG or a JPEG also keeps the source's color profile, such as the Display P3 of an iPhone's photos; a gray or CMYK image comes out as RGB without one, and CMYK colors shift. ffmpeg writes the file up to 150 megapixels for a JPEG and 250 for the rest; macOS's `sips` writes larger ones, to PNG, JPEG, TIFF or HEIC, from a TIFF in the temporary folder that takes 3 bytes a pixel. A 48-megapixel photo at 4x comes out 32256x24192, and its PNG takes about 13 s to save. An image that no file could hold, past about 1400 megapixels or 65535 pixels on a JPEG's side, is refused before it is upscaled. At 2x, a 4x frame past 250 megapixels is halved by averaging each 2x2 block instead of with Lanczos. `--scale`, `--seed`, `--weights` and `--progress` work as for a video.
 
 Memory grows with the image's size rather than staying flat as a video's does, when the image runs whole:
 
-| Input | 2x model | 4x model |
-|---|---|---|
-| 960x540 | 1.0 s, 8.9 GiB | 3.9 s, 13 GiB |
-| 1920x1080 | 4.1 s, 13 GiB | 17 s, 31 GiB |
-| 2560x1440 | 7.5 s, 17 GiB | 32 s, 50 GiB |
-| 3840x2160 | 17 s, 30 GiB | 111 s, 68 GiB, with 34 GB moved to swap |
+| Input | Time and memory |
+|---|---|
+| 960x540 | 3.9 s, 13 GiB |
+| 1920x1080 | 17 s, 31 GiB |
+| 2560x1440 | 32 s, 50 GiB |
+| 3840x2160 | 111 s, 68 GiB, with 34 GB moved to swap |
 
 Memory is the process's peak footprint, with Wan's projections in int8.
 
-So an image too large for the Mac's memory is upscaled in tiles, one after another. Before loading the models, the command estimates MLX's GPU peak for a size, which keeps tracking it after the process's footprint flattens (at about 48 GiB MLX starts to release its buffer cache): 6.0 + 2.0 GiB per megapixel on the 2x model and 7.2 + 7.2 GiB on the 4x. It picks the grid with the fewest tiles, up to 8x8, whose largest tile needs no more than 80% of the Mac's memory. Cut lines fall on multiples of 16 pixels, so every tile samples the image on the grid the whole image would. Each tile reaches 64 pixels past its cut, of which the 48 farthest out are context its neighbour has better and are dropped; the 16 pixels each side of the cut fade linearly from one tile into the other. Every tile cuts its Wan noise out of one draw for the whole image, so neighbours start from the same noise where they meet.
+So an image too large for the Mac's memory is upscaled in tiles, one after another. Before loading the models, the command estimates MLX's GPU peak for a size, which keeps tracking it after the process's footprint flattens (at about 48 GiB MLX starts to release its buffer cache): 7.2 + 7.2 GiB per megapixel. It picks the grid with the fewest tiles, up to 8x8, whose largest tile needs no more than 80% of the Mac's memory. Cut lines fall on multiples of 16 pixels, so every tile samples the image on the grid the whole image would. Each tile reaches 64 pixels past its cut, of which the 48 farthest out are context its neighbour has better and are dropped; the 16 pixels each side of the cut fade linearly from one tile into the other. Every tile cuts its Wan noise out of one draw for the whole image, so neighbours start from the same noise where they meet.
 
 On a 64 GB M5 Pro the 3840x2160 image at 4x runs in 2x1 tiles: 99 s, with MLX's GPU peak at 39.8 GiB against 67.0 GiB whole, and the process's footprint at 51 GiB without swap. A 960x540 frame of the demo cut in 2x2 tiles comes out 37.8 dB PSNR from its whole upscale (34.7 dB within 128 output pixels of a cut), closer than another seed puts it (31.3 dB). Detail does not dip at a cut: the mean absolute Laplacian, a measure of fine detail, goes from the left tiles' level (0.83 of the whole upscale's) to the right tiles' (1.00) without falling below either; another seed moves it between 0.98 and 1.31. Shared noise is what keeps the tiles together: with each tile drawing its own, the same tiles came out 31.8 dB from the whole upscale, no closer than another seed.
 
