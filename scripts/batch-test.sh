@@ -11,6 +11,8 @@ clip wide null
 clip tall crop=304:540,scale=360:640
 # Stored on its side, as a phone stores a portrait video.
 ffmpeg -v error -display_rotation 90 -i "$dir/wide.mp4" -c copy "$dir/turned.mp4"
+# 12 megapixels: its x4 is a larger JPEG than ffmpeg writes.
+ffmpeg -v error -i "$dir/wide.mp4" -frames:v 1 -vf scale=4032:3024 -q:v 2 "$dir/photo.jpg"
 # The test host has no data directory, so point the app at the weights it downloaded.
 export UNSQUISH_WEIGHTS="$HOME/Library/Application Support/app.unsquish/weights"
 check() {
@@ -26,6 +28,9 @@ check quick.x2.balanced.mp4 hevc,624,80
 check wide.x2.fast.mp4 hevc,1280,16 silent
 check tall.x2.fast.mp4 hevc,540,16 silent
 check turned.x2.fast.mp4 hevc,1080,16 silent
+got=$(sips -g pixelWidth -g pixelHeight "$dir/photo.x4.fast.jpg" | awk '/pixel/ { printf "%s ", $2 }')
+[ "$got" = "16128 12096 " ] || { echo "photo.x4.fast.jpg: got $got"; exit 1; }
+echo "photo.x4.fast.jpg: $got"
 [ "${1:-}" = fast ] && exit
 (cd "$root/app" && nsh test batch.test.tsx --target macos)
 check first.x4.mp4 hevc,1248,80

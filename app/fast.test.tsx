@@ -46,6 +46,17 @@ test("a video stored on its side is added upright", async () => {
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("完成 ·")), { timeout: 60_000 });
 }, 90_000);
 
+test("a photo is saved at a size past ffmpeg's largest JPEG", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800 });
+  await app.dropFiles("root", [`file://${dir}/photo.jpg`]);
+  await app.waitFor("model");
+  await app.press("model");
+  await app.press("model-fast");
+  await app.press("ask-x4");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("完成，")), { timeout: 60_000 });
+  await app.waitFor("text:photo.x4.fast.jpg");
+}, 90_000);
+
 test("a video added in balanced mode runs without weights and is named apart", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800 });
   await app.dropFiles("root", [`file://${dir}/quick.mp4`]);

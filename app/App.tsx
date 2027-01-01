@@ -570,12 +570,14 @@ const finishedView = signal<"video" | "compare">("video");
 
 function Finished(props: { job: () => Job }) {
   const job = untracked(props.job);
-  // An image compares with its source at full size; a video with the last preview frame.
+  // An image compares with its source at full size, unless a file is too large to show; a video,
+  // and such an image, with the last preview.
+  const full = job.info.image && !(job.state.kind === "done" && !job.state.viewable && job.preview);
   const comparing = () => job.info.image || (finishedView() === "compare" && job.preview !== null);
   const compare = createCompare({
     id: job.id,
-    input: () => (job.info.image ? job.input : job.preview!.input),
-    output: () => (job.info.image ? job.output : job.preview!.output),
+    input: () => (full ? job.input : job.preview!.input),
+    output: () => (full ? job.output : job.preview!.output),
     aspect: () => job.info.width / job.info.height,
     label: () => modelName(job),
     // The finished view's own controls share the toolbar, so the modes give up their labels sooner.

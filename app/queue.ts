@@ -73,7 +73,8 @@ export type JobState =
    * percentage of its model macOS has downloaded so far. */
   | { kind: "loading"; startedAt: number; tiles?: Tiles; downloaded?: number }
   | { kind: "running"; startedAt: number; done: number; total: number; secondsPerFrame: number; eta: number; etaAt: number }
-  | { kind: "done"; elapsed: number; frames: number }
+  /** `viewable` unless the input or the output is a larger file than an `Image` shows. */
+  | { kind: "done"; elapsed: number; frames: number; viewable: boolean }
   | { kind: "failed"; message: string }
   | { kind: "cancelled" };
 
@@ -105,6 +106,9 @@ export interface Job {
   warning: string | null;
 }
 
+/** nsh shows nothing for an image file over 64 MiB. */
+const LARGEST_IMAGE = 64 * 1024 * 1024;
+
 const previewRoot = `${process.cacheDir}/previews`;
 
 type Rates = Record<ModelKind, Record<Scale, number>>;
@@ -125,11 +129,16 @@ setInterval(() => now.set(Date.now()), 1000);
 
 let child: ReturnType<typeof process.spawn> | null = null;
 
+/** Where `relayvsr` writes `output` until it is complete. */
+function partialPath(output: string) {
+  return output.replace(/\.(\w+)$/, ".partial.$1");
+}
+
 // Quitting mid-job stops the upscaler and its ffmpeg, and drops the half-written output.
 Application.on("quit", async () => {
   const job = active();
   child?.kill();
-  if (job) await fs.unlink(job.output.replace(/\.mp4$/, ".partial.mp4")).catch(() => {});
+  if (job) await fs.unlink(partialPath(job.output)).catch(() => {});
 });
 let nextId = 1;
 
@@ -420,7 +429,9 @@ async function start(job: Job) {
         update(job.id, () => ({ preview: { input: event.input, output: event.output, frame: event.frame } }));
         break;
       case "done":
-        update(job.id, () => ({ state: { kind: "done", elapsed: event.elapsed, frames: event.frames } }));
+        update(job.id, () => ({
+          state: { kind: "done", elapsed: event.elapsed, frames: event.frames, viewable: Math.max(event.input_bytes, event.output_bytes) <= LARGEST_IMAGE },
+        }));
         break;
       case "warning":
         if (event.code === "memory_tight") {
@@ -444,7 +455,7 @@ async function start(job: Job) {
     const current = jobs().find((j) => j.id === job.id);
     if (cancelled.delete(job.id)) {
       update(job.id, () => ({ state: { kind: "cancelled" } }));
-      await fs.unlink(job.output.replace(/\.mp4$/, ".partial.mp4")).catch(() => {});
+      await fs.unlink(partialPath(job.output)).catch(() => {});
     } else if (current && current.state.kind !== "done") {
       const message = failure || lastStderr || (signal ? `stopped by ${signal}` : `exited with code ${code}`);
       update(job.id, () => ({ state: { kind: "failed", message } }));

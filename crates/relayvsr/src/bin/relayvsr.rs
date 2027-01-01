@@ -28,7 +28,7 @@ use relayvsr::int8::neural_accelerators;
 use relayvsr::letterbox::{Composed, Crop};
 use relayvsr::pipeline::{Upscaled, Upscaler};
 use relayvsr::tile::{self, Grid};
-use relayvsr::video::{is_image, probe, read_image, sample_frames, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo};
+use relayvsr::video::{image_input, is_image, probe, read_image, sample_frames, shrink_by, AudioSource, Decoder, Encoder, FrameReader, FrameWriter, ImageWriter, VideoInfo, MAX_FFMPEG_PIXELS};
 use relayvsr::wan::model::WanModel;
 use serde_json::json;
 
@@ -172,15 +172,20 @@ impl Reporter {
 }
 
 /// Write one RGB24 frame as a JPEG no larger than `PREVIEW_SIZE`, through ffmpeg.
-fn write_jpeg(rgb: &[u8], width: usize, height: usize, path: &Path) -> std::io::Result<()> {
+fn write_jpeg(rgb: &[u8], size: (usize, usize), profile: Option<&[u8]>, path: &Path) -> std::io::Result<()> {
+    if size.0 * size.1 > MAX_FFMPEG_PIXELS {
+        let (rgb, size) = shrink_by(rgb, size, size.0.max(size.1).div_ceil(PREVIEW_SIZE));
+        return write_jpeg(&rgb, size, profile, path);
+    }
     let fit = format!("scale='min({PREVIEW_SIZE},iw)':'min({PREVIEW_SIZE},ih)':force_original_aspect_ratio=decrease:flags=bicubic");
-    let mut child = Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-        .args(["-s", &format!("{width}x{height}"), "-i", "-", "-vf", &fit, "-q:v", "3", "-frames:v", "1"])
-        .arg(path)
-        .stdin(Stdio::piped())
-        .spawn()?;
-    child.stdin.take().unwrap().write_all(rgb)?;
+    let mut command = Command::new("ffmpeg");
+    command.args(["-v", "error", "-y"]);
+    let header = image_input(&mut command, size, profile);
+    let mut child = command.args(["-vf", &fit, "-q:v", "3", "-frames:v", "1"]).arg(path).stdin(Stdio::piped()).spawn()?;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(&header)?;
+    stdin.write_all(rgb)?;
+    drop(stdin);
     let status = child.wait()?;
     if !status.success() {
         return Err(std::io::Error::other(format!("ffmpeg exited with {status}")));
@@ -198,6 +203,8 @@ struct Previews {
     written: Arc<Mutex<VecDeque<[PathBuf; 2]>>>,
     reporter: Arc<Reporter>,
     input_size: (usize, usize),
+    /// An image's color profile.
+    profile: Option<Vec<u8>>,
     /// The model's output size over the input size.
     scale: usize,
 }
@@ -217,12 +224,12 @@ impl Previews {
         self.last = Some(Instant::now());
         let (input, output) = (input.to_vec(), output.to_vec());
         let (busy, written, reporter) = (self.busy.clone(), self.written.clone(), self.reporter.clone());
-        let (dir, (w, h), scale) = (self.dir.clone(), self.input_size, self.scale);
+        let (dir, (w, h), scale, profile) = (self.dir.clone(), self.input_size, self.scale, self.profile.clone());
         let work = move || {
             let input_path = dir.join(format!("{index:08}-in.jpg"));
             let output_path = dir.join(format!("{index:08}-out.jpg"));
-            let saved = write_jpeg(&input, w, h, &input_path)
-                .and_then(|()| write_jpeg(&output, scale * w, scale * h, &output_path));
+            let saved = write_jpeg(&input, (w, h), profile.as_deref(), &input_path)
+                .and_then(|()| write_jpeg(&output, (scale * w, scale * h), profile.as_deref(), &output_path));
             if saved.is_ok() {
                 reporter.event(
                     json!({"event": "preview", "frame": index, "input": input_path, "output": output_path}),
@@ -454,10 +461,11 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     };
 
     let size = (scale * info.width, scale * info.height);
+    let profile = image.as_ref().and_then(|image| image.profile.clone());
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
         Some(image) => {
-            let alpha = image.alpha.then_some(args.input.as_path());
-            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(ImageWriter::create(&args.output, size, alpha, image.profile)?))
+            let writer = ImageWriter::create(&args.output, &args.input, &image, scale)?;
+            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(writer))
         }
         None => {
             let frames = FrameReader::open(&args.input, &info, args.decoder)?
@@ -483,6 +491,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
                 written: Arc::default(),
                 reporter: reporter.clone(),
                 input_size: (info.width, info.height),
+                profile,
                 scale,
             })
         }
@@ -567,8 +576,9 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
         ModelKind::Apple(_) => None,
     };
     let count = done;
+    let [input_bytes, output_bytes] = [&args.input, &args.output].map(|path| std::fs::metadata(path).map_or(0, |file| file.len()));
     reporter.event(
-        json!({"event": "done", "output": args.output, "frames": count, "elapsed": elapsed, "peak_memory_gib": peak}),
+        json!({"event": "done", "output": args.output, "frames": count, "elapsed": elapsed, "peak_memory_gib": peak, "input_bytes": input_bytes, "output_bytes": output_bytes}),
         || {
             let memory = peak.map_or(String::new(), |peak| format!(", peak GPU memory {peak:.1} GiB"));
             format!("{count} frames in {elapsed:.1} s ({:.2} s per frame){memory}", elapsed / count.max(1) as f64)

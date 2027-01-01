@@ -148,5 +148,7 @@ its quarantine attribute removed once; the release notes say how.
   a time, and through each tile at the rate of the ones before it; the status says how many tiles
   are done. An image upscaled whole reports nothing until it is done, so its bar follows the time
   estimate.
+- A finished image whose file, or whose source's, is over 64 MiB is shown as its preview, up to
+  3840 pixels wide, since nsh shows no larger file. The saved result has every pixel.
 - Previews are JPEGs written every two seconds, so the before and after views are lossy copies
   of the frames, up to 3840 pixels wide.

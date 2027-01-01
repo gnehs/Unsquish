@@ -567,9 +567,7 @@ impl Drop for FrameWriter {
 pub const IMAGE_EXTENSIONS: [&str; 10] = ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "bmp", "tif", "tiff"];
 
 pub fn is_image(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    has_extension(path, &IMAGE_EXTENSIONS)
 }
 
 /// A still image decoded to RGB24, turned upright as its EXIF orientation says.
@@ -669,42 +667,126 @@ fn color_profile(path: &Path) -> Option<Vec<u8>> {
     profile.filter(|profile| ran.is_ok_and(|status| status.success()) && profile.get(16..20) == Some(b"RGB "))
 }
 
-/// Everything in a TIFF before the pixels of an RGB24 image. A TIFF hands ffmpeg a color profile
-/// with the pixels, which a bare `rawvideo` pipe cannot.
-fn tiff_header(width: usize, height: usize, profile: &[u8]) -> Vec<u8> {
+/// Everything in a TIFF before the pixels of an 8-bit image of `channels`: RGB, or RGB and alpha.
+/// A TIFF carries a color profile with the pixels, which a bare `rawvideo` pipe cannot.
+fn tiff_header((width, height): (usize, usize), channels: usize, profile: Option<&[u8]>) -> Vec<u8> {
     const SHORT: u16 = 3;
     const LONG: u16 = 4;
     const UNDEFINED: u16 = 7;
-    // The header and the directory: a count, 12 entries of 12 bytes, and no next directory.
-    let depths = 8 + 2 + 12 * 12 + 4;
-    let profile_at = depths + 6;
+    let profile = profile.unwrap_or_default();
+    let count = 11 + usize::from(channels == 4) + usize::from(!profile.is_empty());
+    // The header and the directory: a count, entries of 12 bytes, and no next directory.
+    let depths = 8 + 2 + count * 12 + 4;
+    let profile_at = depths + 2 * channels;
     let pixels = profile_at + profile.len();
-    let entries: [(u16, u16, usize, usize); 12] = [
+    let mut entries = vec![
         (256, LONG, 1, width),
         (257, LONG, 1, height),
-        (258, SHORT, 3, depths),               // bits per channel
-        (259, SHORT, 1, 1),                    // no compression
-        (262, SHORT, 1, 2),                    // RGB
-        (273, LONG, 1, pixels),                // one strip, starting here
-        (274, SHORT, 1, 1),                    // upright
-        (277, SHORT, 1, 3),                    // channels
-        (278, LONG, 1, height),                // rows in the strip
-        (279, LONG, 1, width * height * 3),    // bytes in the strip
-        (284, SHORT, 1, 1),                    // channels interleaved
-        (34675, UNDEFINED, profile.len(), profile_at),
+        (258, SHORT, channels, depths),            // bits per channel
+        (259, SHORT, 1, 1),                        // no compression
+        (262, SHORT, 1, 2),                        // RGB
+        (273, LONG, 1, pixels),                    // one strip, starting here
+        (274, SHORT, 1, 1),                        // upright
+        (277, SHORT, 1, channels),
+        (278, LONG, 1, height),                    // rows in the strip
+        (279, LONG, 1, width * height * channels), // bytes in the strip
+        (284, SHORT, 1, 1),                        // channels interleaved
     ];
-    let mut out = b"II*\0\x08\0\0\0\x0c\0".to_vec();
+    if channels == 4 {
+        entries.push((338, SHORT, 1, 2)); // alpha that the colors are not multiplied by
+    }
+    if !profile.is_empty() {
+        entries.push((34675, UNDEFINED, profile.len(), profile_at));
+    }
+    let mut out = b"II*\0\x08\0\0\0".to_vec();
+    out.extend((count as u16).to_le_bytes());
     for (tag, kind, count, value) in entries {
-        out.extend(tag.to_le_bytes());
+        out.extend(u16::to_le_bytes(tag));
         out.extend(kind.to_le_bytes());
         // Little-endian, so a lone SHORT reads the same from a LONG's four bytes.
         out.extend((count as u32).to_le_bytes());
         out.extend((value as u32).to_le_bytes());
     }
     out.extend([0; 4]);
-    out.extend([8, 0, 8, 0, 8, 0]);
+    out.extend([8, 0].repeat(channels));
     out.extend(profile);
     out
+}
+
+/// Have ffmpeg read one RGB24 image of `size` and its color profile from stdin; returns what goes
+/// there before the pixels.
+pub fn image_input(ffmpeg: &mut Command, size: (usize, usize), profile: Option<&[u8]>) -> Vec<u8> {
+    let (w, h) = size;
+    let header = profile.map_or(vec![], |profile| tiff_header(size, 3, Some(profile)));
+    if header.is_empty() {
+        ffmpeg.args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{w}x{h}"), "-i", "-"]);
+    } else {
+        ffmpeg.args(["-f", "tiff_pipe", "-frame_size", &(header.len() + w * h * 3).to_string(), "-i", "-"]);
+    }
+    header
+}
+
+/// The RGB24 image `rgb` of `size` at one pixel for each block of `by` by `by`, their mean. A last
+/// column or row that fills no block is left out.
+pub fn shrink_by(rgb: &[u8], (width, height): (usize, usize), by: usize) -> (Vec<u8>, (usize, usize)) {
+    let (w, h) = (width / by, height / by);
+    let mut out = Vec::with_capacity(w * h * 3);
+    for rows in rgb.chunks_exact(width * 3 * by).take(h) {
+        let mut sums = vec![0u32; w * 3];
+        for row in rows.chunks_exact(width * 3) {
+            for (sum, block) in sums.chunks_exact_mut(3).zip(row.chunks_exact(by * 3)) {
+                for pixel in block.chunks_exact(3) {
+                    for c in 0..3 {
+                        sum[c] += pixel[c] as u32;
+                    }
+                }
+            }
+        }
+        out.extend(sums.iter().map(|sum| (sum / (by * by) as u32) as u8));
+    }
+    (out, (w, h))
+}
+
+/// The most pixels of an RGB24 image handed to ffmpeg, which refuses one whose buffers would pass
+/// 2 GiB: it took 246 megapixels and refused 384.
+pub const MAX_FFMPEG_PIXELS: usize = 250_000_000;
+/// The same for its JPEG encoder, which took 154 megapixels and refused 195.
+const MAX_FFMPEG_JPEG_PIXELS: usize = 150_000_000;
+/// The longest side a JPEG can have.
+const MAX_JPEG_SIDE: usize = 65_535;
+
+/// The alpha channel of the image at `path`, `[height, width]`, or `None` when it is opaque all over.
+fn read_alpha(path: &Path) -> Result<Option<Vec<u8>>> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-vf", "format=rgba,alphaextract", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
+    if !output.status.success() {
+        return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+    }
+    Ok(Some(output.stdout).filter(|alpha| alpha.iter().any(|&a| a < 255)))
+}
+
+/// Row `y` of `plane`, `width` wide, upscaled `scale` times bilinearly.
+fn bilinear_row(plane: &[u8], width: usize, scale: usize, y: usize) -> Vec<u8> {
+    let height = plane.len() / width;
+    // The two source pixels around an output pixel's center, and how far it is to the second.
+    let around = |i: usize, n: usize| {
+        let at = ((i as f32 + 0.5) / scale as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+        (at as usize, (at as usize + 1).min(n - 1), at.fract())
+    };
+    let (y0, y1, fy) = around(y, height);
+    let (top, bottom) = (&plane[y0 * width..][..width], &plane[y1 * width..][..width]);
+    let mix = |a: f32, b: f32, f: f32| a + (b - a) * f;
+    (0..scale * width)
+        .map(|x| {
+            let (x0, x1, fx) = around(x, width);
+            let across = |row: &[u8]| mix(row[x0] as f32, row[x1] as f32, fx);
+            mix(across(top), across(bottom), fy).round() as u8
+        })
+        .collect()
 }
 
 /// Writes one upscaled frame as an image whose format follows the output's extension. As with
@@ -712,7 +794,10 @@ fn tiff_header(width: usize, height: usize, profile: &[u8]) -> Vec<u8> {
 pub struct ImageWriter {
     output: PathBuf,
     size: (usize, usize),
-    /// The source image, whose alpha channel is upscaled with Lanczos and put back.
+    /// The output's size over the source's.
+    scale: usize,
+    /// The source image, whose alpha channel is upscaled, with Lanczos where ffmpeg takes the size,
+    /// and put back.
     alpha_source: Option<PathBuf>,
     /// The source's ICC profile, put in a PNG or a JPEG.
     profile: Option<Vec<u8>>,
@@ -720,12 +805,27 @@ pub struct ImageWriter {
 }
 
 impl ImageWriter {
-    /// One frame of `size` (width, height).
-    pub fn create(output: &Path, size: (usize, usize), alpha_source: Option<&Path>, profile: Option<Vec<u8>>) -> Result<Self> {
+    /// For the image at `source`, read as `image`, upscaled `scale` times. Refuses a size that no file
+    /// could hold, so that is known before the upscaling.
+    pub fn create(output: &Path, source: &Path, image: &Image, scale: usize) -> Result<Self> {
         if !is_image(output) {
             return Err(Error::Video(format!("{} needs an image extension such as .png", output.display())));
         }
-        Ok(Self { output: output.to_owned(), size, alpha_source: alpha_source.map(Path::to_owned), profile, rgb: None })
+        let (w, h) = (scale * image.width, scale * image.height);
+        let writer = Self {
+            output: output.to_owned(),
+            size: (w, h),
+            scale,
+            alpha_source: image.alpha.then(|| source.to_owned()),
+            profile: image.profile.clone(),
+            rgb: None,
+        };
+        // Offsets in a TIFF are 32 bits; its header and profile are far under a megabyte.
+        let holds = w * h * if image.alpha { 4 } else { 3 } + (1 << 20) < u32::MAX as usize;
+        if !holds || writer.is_jpeg() && w.max(h) > MAX_JPEG_SIDE {
+            return Err(Error::Video(format!("a {w}x{h} image is too large to save; upscale it less, or shrink it first")));
+        }
+        Ok(writer)
     }
 
     pub fn write(&mut self, frame: Vec<u8>) -> Result<()> {
@@ -736,32 +836,43 @@ impl ImageWriter {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<()> {
-        let rgb = self.rgb.ok_or_else(|| Error::Video("no frame to write".into()))?;
+    pub fn finish(mut self) -> Result<()> {
+        let rgb = self.rgb.take().ok_or_else(|| Error::Video("no frame to write".into()))?;
         let extension = self.output.extension().and_then(|e| e.to_str()).unwrap_or("png");
         let partial = self.output.with_extension(format!("partial.{extension}"));
+        let written = if self.fits_ffmpeg() { self.write_with_ffmpeg(&partial, &rgb) } else { self.write_with_sips(&partial, rgb) };
+        if written.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        written?;
+        Ok(std::fs::rename(&partial, &self.output)?)
+    }
+
+    fn is_jpeg(&self) -> bool {
+        has_extension(&self.output, &["jpg", "jpeg"])
+    }
+
+    fn fits_ffmpeg(&self) -> bool {
+        self.size.0 * self.size.1 <= if self.is_jpeg() { MAX_FFMPEG_JPEG_PIXELS } else { MAX_FFMPEG_PIXELS }
+    }
+
+    fn write_with_ffmpeg(&self, partial: &Path, rgb: &[u8]) -> Result<()> {
         let (w, h) = self.size;
-        let jpeg = matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg");
         let mut command = Command::new("ffmpeg");
         command.args(["-v", "error", "-y"]);
-        let header = self.profile.map_or(vec![], |profile| tiff_header(w, h, &profile));
-        if header.is_empty() {
-            command.args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{w}x{h}"), "-i", "-"]);
-        } else {
-            command.args(["-f", "tiff_pipe", "-frame_size", &(header.len() + rgb.len()).to_string(), "-i", "-"]);
-        }
-        if let Some(source) = self.alpha_source.as_ref().filter(|_| !jpeg) {
+        let header = image_input(&mut command, self.size, self.profile.as_deref());
+        if let Some(source) = self.alpha_source.as_ref().filter(|_| !self.is_jpeg()) {
             command.arg("-i").arg(source).args([
                 "-filter_complex",
                 &format!("[0:v]format=rgba[c];[1:v]format=rgba,alphaextract,scale={w}:{h}:flags=lanczos[a];[c][a]alphamerge"),
             ]);
         }
-        if jpeg {
+        if self.is_jpeg() {
             command.args(["-q:v", "2"]);
         }
         let output = command
             .args(["-frames:v", "1", "-update", "1"])
-            .arg(&partial)
+            .arg(partial)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -769,17 +880,70 @@ impl ImageWriter {
             .and_then(|mut child| {
                 let mut stdin = child.stdin.take().unwrap();
                 stdin.write_all(&header)?;
-                stdin.write_all(&rgb)?;
+                stdin.write_all(rgb)?;
                 drop(stdin);
                 child.wait_with_output()
             })
             .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
         if !output.status.success() {
-            let _ = std::fs::remove_file(&partial);
             return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
         }
-        Ok(std::fs::rename(&partial, &self.output)?)
+        Ok(())
     }
+
+    /// Through macOS's own encoders, for an image larger than ffmpeg takes: they read it from a TIFF.
+    /// Both files are made in the temporary folder, as `sips` outlives this process when a task is
+    /// cancelled and would leave its own beside the source.
+    fn write_with_sips(&self, partial: &Path, rgb: Vec<u8>) -> Result<()> {
+        let (w, h) = self.size;
+        let alpha = match self.alpha_source.as_ref().filter(|_| !self.is_jpeg()) {
+            Some(source) => read_alpha(source)?,
+            None => None,
+        };
+        let format = [("jpeg", &["jpg", "jpeg"][..]), ("tiff", &["tif", "tiff"]), ("heic", &["heic", "heif"]), ("png", &["png"])]
+            .into_iter()
+            .find(|(_, extensions)| has_extension(&self.output, extensions))
+            .map(|(format, _)| format)
+            .ok_or_else(|| Error::Video(format!("a {w}x{h} image can only be saved as PNG, JPEG, TIFF or HEIC")))?;
+        let [tiff, encoded] = ["tiff", "encoded"].map(|name| std::env::temp_dir().join(format!("relayvsr-{}.{name}", std::process::id())));
+        let saved = (|| -> Result<()> {
+            let mut file = std::io::BufWriter::new(std::fs::File::create(&tiff)?);
+            file.write_all(&tiff_header(self.size, if alpha.is_some() { 4 } else { 3 }, self.profile.as_deref()))?;
+            match &alpha {
+                None => file.write_all(&rgb)?,
+                Some(alpha) => {
+                    for (y, row) in rgb.chunks_exact(w * 3).enumerate() {
+                        let alpha = bilinear_row(alpha, w / self.scale, self.scale, y);
+                        let pixels: Vec<u8> = row.chunks_exact(3).zip(alpha).flat_map(|(rgb, a)| [rgb[0], rgb[1], rgb[2], a]).collect();
+                        file.write_all(&pixels)?;
+                    }
+                }
+            }
+            file.into_inner().map_err(|e| e.into_error())?;
+            // sips holds the image in memory itself.
+            drop(rgb);
+            let mut command = Command::new("/usr/bin/sips");
+            command.args(["-s", "format", format]);
+            if format == "jpeg" {
+                command.args(["-s", "formatOptions", "95"]);
+            }
+            let output = command.arg(&tiff).arg("--out").arg(&encoded).output()?;
+            // It exits with 0 after some failures.
+            if !output.status.success() || !encoded.exists() {
+                return Err(Error::Video(format!("sips: {}", String::from_utf8_lossy(&output.stderr).trim())));
+            }
+            std::fs::copy(&encoded, partial)?;
+            Ok(())
+        })();
+        for file in [tiff, encoded] {
+            let _ = std::fs::remove_file(file);
+        }
+        saved
+    }
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 #[cfg(test)]
@@ -834,22 +998,65 @@ mod tests {
         assert_eq!((info.width, info.height, frames), (48, 64, 3));
     }
 
+    /// Saves a 2x upscale of `image` as `extension` with `write`, and reads it back.
+    fn save(image: &Image, name: &str, write: impl Fn(&ImageWriter, &Path, Vec<u8>) -> Result<()>) -> (Image, Option<Vec<u8>>) {
+        let dir = std::env::temp_dir().join(format!("relayvsr-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.png");
+        let (w, h) = (image.width, image.height);
+        // Half the source is see-through when it has alpha.
+        let alpha = if image.alpha { format!("format=rgba,geq=r=0:g=0:b=0:a='if(lt(X,{w}/2),0,255)'") } else { "null".into() };
+        let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=s={w}x{h}"), "-vf", &alpha, "-frames:v", "1"]).arg(&source).status();
+        assert!(made.unwrap().success());
+        let output = dir.join(name);
+        write(&ImageWriter::create(&output, &source, image, 2).unwrap(), &output, upscaled(image)).unwrap();
+        let saved = (read_image(&output).unwrap(), read_alpha(&output).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+        saved
+    }
+
+    fn upscaled(image: &Image) -> Vec<u8> {
+        (0..image.width * image.height * 12).map(|i| (i / 3 % 251) as u8).collect()
+    }
+
     #[test]
-    fn an_image_keeps_its_color_profile() {
+    fn an_image_keeps_its_profile_and_alpha_through_either_encoder() {
         let p3 = std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap();
-        let rgb: Vec<u8> = (0..64 * 48 * 3).map(|i| (i % 251) as u8).collect();
-        for extension in ["png", "jpg"] {
-            let path = std::env::temp_dir().join(format!("relayvsr-{}-p3.{extension}", std::process::id()));
-            let mut writer = ImageWriter::create(&path, (64, 48), None, Some(p3.clone())).unwrap();
-            writer.write(rgb.clone()).unwrap();
-            writer.finish().unwrap();
-            let image = read_image(&path).unwrap();
-            std::fs::remove_file(path).unwrap();
-            assert_eq!(image.profile.as_ref(), Some(&p3), "{extension}");
-            if extension == "png" {
-                assert_eq!(image.rgb, rgb);
+        let with_ffmpeg = |writer: &ImageWriter, path: &Path, rgb: Vec<u8>| writer.write_with_ffmpeg(path, &rgb);
+        let with_sips = |writer: &ImageWriter, path: &Path, rgb: Vec<u8>| writer.write_with_sips(path, rgb);
+        for alpha in [false, true] {
+            let image = Image { width: 64, height: 48, rgb: vec![], alpha, profile: Some(p3.clone()) };
+            for name in ["p3.png", "p3.jpg"] {
+                for (saved, see_through) in [save(&image, name, with_ffmpeg), save(&image, name, with_sips)] {
+                    assert_eq!((saved.width, saved.height), (128, 96), "{name}");
+                    assert_eq!(saved.profile.as_ref(), Some(&p3), "{name}");
+                    let png = name.ends_with("png");
+                    assert_eq!(see_through.is_some(), alpha && png, "{name}");
+                    if let Some(plane) = see_through {
+                        assert_eq!((plane[0], plane[127]), (0, 255));
+                    } else if png {
+                        assert_eq!(saved.rgb, upscaled(&image));
+                    }
+                }
             }
         }
+    }
+
+    #[test]
+    fn shrinks_by_the_mean_of_each_block() {
+        let rgb: Vec<u8> = (0..5 * 4).flat_map(|i| [(i % 5 * 10) as u8, (i / 5 * 10) as u8, 7]).collect();
+        let (small, size) = shrink_by(&rgb, (5, 4), 2);
+        assert_eq!((size, small), ((2, 2), vec![5, 5, 7, 25, 5, 7, 5, 25, 7, 25, 25, 7]));
+    }
+
+    #[test]
+    fn refuses_an_image_no_file_holds_before_upscaling_it() {
+        let image = |width, height| Image { width, height, rgb: vec![], alpha: false, profile: None };
+        let create = |output: &str, image: &Image| ImageWriter::create(Path::new(output), Path::new("in.png"), image, 4);
+        assert!(create("out.png", &image(8064, 6048)).is_ok());
+        assert!(create("out.jpg", &image(17_000, 100)).is_err());
+        assert!(create("out.png", &image(17_000, 100)).is_ok());
+        assert!(create("out.png", &image(12_000, 9000)).is_err());
     }
 
     #[test]
