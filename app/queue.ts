@@ -224,9 +224,10 @@ function outputPath(input: string, options: Options) {
 }
 
 /** An image's size as decoded, which turns it upright by its EXIF orientation; ffprobe reports
- * the stored size. */
+ * the stored size. A complex filter also takes a HEIC stored in tiles, as iPhones write them, which
+ * `-vf` refuses. */
 async function probeImage(path: string): Promise<VideoInfo> {
-  const out = await process.run(await command("ffmpeg"), ["-hide_banner", "-nostats", "-i", path, "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-"]);
+  const out = await process.run(await command("ffmpeg"), ["-hide_banner", "-nostats", "-i", path, "-filter_complex", "showinfo", "-frames:v", "1", "-f", "null", "-"]);
   const size = out.stderr.match(/ s:(\d+)x(\d+)/);
   if (out.code !== 0 || !size) throw new Error(out.stderr.trim() || "not an image");
   return { width: Number(size[1]), height: Number(size[2]), frames: 1, fps: 0, image: true };
