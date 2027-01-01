@@ -374,15 +374,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     let shrink_to = args.shrink_to.unwrap_or(usize::MAX);
     let image = if is_image(&args.input) { Some(read_image(&args.input)?.shrink_to(shrink_to)?) } else { None };
     let info = match &image {
-        Some(image) => VideoInfo {
-            width: image.width,
-            height: image.height,
-            frame_rate: "1".into(),
-            fps: 1.0,
-            frames: Some(1),
-            audio_codec: None,
-            source_size: (image.width, image.height),
-        },
+        Some(image) => VideoInfo::image(image.width, image.height),
         None => probe(&args.input)?.shrink_to(shrink_to),
     };
     let available = info.frames.map(|n| n.saturating_sub(args.start_frame));
@@ -474,10 +466,10 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
             let audio = info.audio_codec.as_deref().map(|codec| AudioSource {
                 path: &args.input,
                 codec,
-                start_seconds: args.start_frame as f64 / info.fps,
-                duration_seconds: args.max_frames.map(|n| n as f64 / info.fps),
+                start_seconds: info.time_of(args.start_frame),
+                duration_seconds: args.max_frames.map(|n| info.time_of(args.start_frame + n) - info.time_of(args.start_frame)),
             });
-            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, size, &info.frame_rate, audio, args.encoder)?))
+            (Box::new(frames), Output::Video(FrameWriter::create(&args.output, size, &info, args.start_frame, audio, args.encoder)?))
         }
     };
     let mut previews = match &args.preview_dir {

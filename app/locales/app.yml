@@ -361,8 +361,8 @@ settings.encoder:
   en: "Encoder"
   zh-Hant: "編碼器"
 settings.encoderDetail:
-  en: "VideoToolbox uses Apple silicon's media engine"
-  zh-Hant: "VideoToolbox 使用 Apple 晶片的硬體編碼"
+  en: "VideoToolbox is Apple's hardware. HDR is always 10-bit HEVC"
+  zh-Hant: "VideoToolbox 是硬體編碼。HDR 一律輸出 10-bit HEVC"
 settings.decoder:
   en: "Decoder"
   zh-Hant: "解碼器"

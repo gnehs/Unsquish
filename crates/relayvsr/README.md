@@ -75,6 +75,13 @@ cargo run -p relayvsr --release --bin relayvsr -- input.mp4 output.mp4
 
 `ffmpeg` and `ffprobe` must be on `PATH`: they decode the input and encode the output with the source's audio for the frames upscaled. Frames stream through one window at a time, so memory does not grow with the video's length.
 
+The output looks and plays as the source does:
+
+- **Upright.** A video stored on its side with a rotation tag, as phones store portrait ones, is turned before upscaling, so a 1920x1080 file shown as 1080x1920 comes out 2160x3840 at 2x.
+- **Color.** The output carries the source's matrix, primaries and transfer function. A missing tag is filled in with what macOS assumes: BT.601 for a frame under 720 pixels wide and 576 high, BT.709 otherwise.
+- **HDR.** HLG and PQ videos stay HDR, always as 10-bit HEVC from Apple's encoder whatever `--encoder` says, since QuickTime plays no 10-bit H.264. The models see the HDR signal as 8-bit RGB. Dolby Vision's and HDR10's own metadata is dropped, and preview JPEGs are not tone mapped, so they look flat.
+- **Timing.** When frames come unevenly, as phones and screen recorders write them, or the picture starts after the sound, each frame keeps its own time; sound from before the first frame is left out. Otherwise frames follow the source's average rate, as they also do for VP8 and for RGB output frames of 256 MiB or more.
+
 | Option | Meaning |
 |---|---|
 | `--scale 2\|4` | Output size, and the model that makes it: 2 runs the native 2x model and fails if its files are not in the weights folder. Default 4. |

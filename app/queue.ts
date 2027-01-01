@@ -239,18 +239,21 @@ async function probe(path: string): Promise<VideoInfo> {
   if (isImage(path)) return probeImage(path);
   const out = await process.run(await command("ffprobe"), [
     "-v", "error", "-select_streams", "v:0",
-    "-show_entries", "stream=width,height,nb_frames,r_frame_rate:format=duration",
+    "-show_entries", "stream=width,height,nb_frames,avg_frame_rate:stream_side_data=rotation:format=duration",
     "-of", "json", path,
   ]);
   if (out.code !== 0) throw new Error(out.stderr.trim() || "ffprobe failed");
   const json = JSON.parse(out.stdout);
   const stream = json.streams?.[0];
   if (!stream) throw new Error("no video stream");
-  const [num, den] = String(stream.r_frame_rate).split("/").map(Number);
+  const [num, den] = String(stream.avg_frame_rate).split("/").map(Number);
   const fps = den ? num / den : num;
   const counted = Number(stream.nb_frames);
   const frames = counted > 0 ? counted : Math.round(Number(json.format?.duration ?? 0) * fps);
-  return { width: stream.width, height: stream.height, frames, fps, image: false };
+  // A phone stores an upright video on its side, with the turn that puts it right.
+  const rotation = Number(stream.side_data_list?.find((data: any) => data.rotation !== undefined)?.rotation ?? 0);
+  const [width, height] = Math.abs(rotation) % 180 === 90 ? [stream.height, stream.width] : [stream.width, stream.height];
+  return { width, height, frames, fps, image: false };
 }
 
 /** Add videos and images to the queue; returns the paths that could not be read. */

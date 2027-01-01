@@ -36,6 +36,16 @@ test("files added together are each shrunk to a size of their own", async () => 
   await app.waitUntil(() => app.texts().filter((t) => t.startsWith("完成 ·")).length === 2, { timeout: 60_000 });
 }, 90_000);
 
+test("a video stored on its side is added upright", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 800 });
+  await app.dropFiles("root", [`file://${dir}/turned.mp4`]);
+  await app.waitFor("text:1080×1920");
+  await app.press("model");
+  await app.press("model-fast");
+  await app.press("ask-x2");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("完成 ·")), { timeout: 60_000 });
+}, 90_000);
+
 test("a video added in balanced mode runs without weights and is named apart", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 800 });
   await app.dropFiles("root", [`file://${dir}/quick.mp4`]);

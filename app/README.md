@@ -54,6 +54,8 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   is there.
 - **VideoToolbox.** Encoding defaults to Apple's hardware HEVC encoder and decoding to its
   hardware decoder, with x264 and software decoding as alternatives in Settings.
+- **As the source looks.** Portrait videos from a phone come out upright, HDR stays HDR (always as
+  10-bit HEVC), and frames that come unevenly keep their times, so the sound stays in step.
 
 The interface text lives in `locales/app.yml`, one entry per key with its English and Traditional
 Chinese text. The colors are the `theme` in `nsh.json`, light and dark, with a few tokens of the

@@ -7,6 +7,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::thread::JoinHandle;
 
+use serde_json::Value;
+
 use crate::error::{Error, Result};
 
 /// Audio codecs an MP4 can carry as they are; anything else is re-encoded to AAC.
@@ -24,9 +26,58 @@ pub struct VideoInfo {
     pub fps: f64,
     /// From the container, or estimated from the duration; `None` when neither is known.
     pub frames: Option<usize>,
+    /// When each frame shows, in seconds from the file's start; `None` when they follow
+    /// `frame_rate` from there.
+    pub times: Option<Vec<f64>>,
+    pub color: Color,
     pub audio_codec: Option<String>,
-    /// The size the file holds; frames decode at `width` by `height`, shrunk when it differs.
+    /// The size the file shows, turned upright; frames decode at `width` by `height`, shrunk when
+    /// it differs.
     pub source_size: (usize, usize),
+}
+
+/// How a video's numbers stand for colors, in ffmpeg's names. The models see the numbers as
+/// they are, HDR ones too, and the output carries the same tags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Color {
+    pub matrix: String,
+    pub primaries: String,
+    pub transfer: String,
+}
+
+impl Color {
+    /// The tags of a file whose frames are stored at `size`, as ffprobe reports them. A missing one
+    /// is what macOS takes it for: BT.601 in a frame under 720 pixels wide and 576 high, BT.709
+    /// in any other (measured with AVFoundation on macOS 27).
+    fn of(stream: &Value, (width, height): (usize, usize)) -> Self {
+        let tag = |name: &str| stream[name].as_str().filter(|tag| !["unknown", "reserved"].contains(tag));
+        let guess = if width < 720 && height < 576 { "smpte170m" } else { "bt709" };
+        // The others are not matrices ffmpeg's scaler converts.
+        let matrix = tag("color_space").filter(|m| ["bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc"].contains(m));
+        let family = match matrix.unwrap_or(guess) {
+            "bt2020nc" => ["bt2020", "bt2020-10"],
+            "bt709" => ["bt709"; 2],
+            _ => ["smpte170m"; 2],
+        };
+        Self {
+            matrix: matrix.unwrap_or(guess).to_owned(),
+            primaries: tag("color_primaries").unwrap_or(family[0]).to_owned(),
+            transfer: tag("color_transfer").unwrap_or(family[1]).to_owned(),
+        }
+    }
+
+    pub fn is_hdr(&self) -> bool {
+        ["smpte2084", "arib-std-b67"].contains(&self.transfer.as_str())
+    }
+
+    /// The matrix as ffmpeg's `scale` filter names it.
+    fn scale_matrix(&self) -> &str {
+        match self.matrix.as_str() {
+            "bt2020nc" => "bt2020",
+            "bt470bg" => "bt470",
+            matrix => matrix,
+        }
+    }
 }
 
 /// `size` shrunk so its shorter side is `short_side` pixels, keeping its aspect ratio with an
@@ -48,12 +99,36 @@ impl VideoInfo {
         Self { width, height, ..self }
     }
 
-    /// The ffmpeg filter that shrinks a decoded frame to `width` by `height`, if it needs one.
-    fn scale_filter(&self) -> Vec<String> {
-        if (self.width, self.height) == self.source_size {
-            return vec![];
+    /// A still image: one frame, already decoded.
+    pub fn image(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            frame_rate: "1".into(),
+            fps: 1.0,
+            frames: Some(1),
+            times: None,
+            color: Color::of(&Value::Null, (width, height)),
+            audio_codec: None,
+            source_size: (width, height),
         }
-        vec!["-vf".into(), format!("scale={}:{}:flags=lanczos", self.width, self.height)]
+    }
+
+    /// When frame `index` shows, in seconds from the file's start.
+    pub fn time_of(&self, index: usize) -> f64 {
+        let Some(times) = &self.times else { return index as f64 / self.fps };
+        let last = times.len() - 1;
+        times[index.min(last)] + index.saturating_sub(last) as f64 / self.fps
+    }
+
+    /// The ffmpeg filter that turns a decoded frame into RGB of `width` by `height`. ffmpeg has
+    /// turned it upright by then.
+    fn rgb_filter(&self) -> String {
+        let matrix = self.color.scale_matrix();
+        if (self.width, self.height) == self.source_size {
+            return format!("scale=in_color_matrix={matrix}");
+        }
+        format!("scale={}:{}:flags=lanczos:in_color_matrix={matrix}", self.width, self.height)
     }
 }
 
@@ -73,33 +148,77 @@ fn probe_entries(path: &Path, stream: &str, entries: &str) -> Result<Vec<String>
 }
 
 pub fn probe(path: &Path) -> Result<VideoInfo> {
-    let video = probe_entries(path, "v:0", "stream=width,height,avg_frame_rate")?;
-    let [width, height, frame_rate] = &video[..] else {
-        return Err(Error::Video(format!("{} has no video stream", path.display())));
-    };
+    let entries = "stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,color_space,color_primaries,color_transfer\
+:stream_side_data=rotation:format=duration,start_time";
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", entries, "-of", "json"])
+        .arg(path)
+        .output()
+        .map_err(|e| Error::Video(format!("cannot run ffprobe: {e}")))?;
+    if !output.status.success() {
+        return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+    }
+    let probed: Value = serde_json::from_slice(&output.stdout).map_err(|e| Error::Video(format!("ffprobe's answer is unreadable: {e}")))?;
+    let first = |kind: &str| probed["streams"].as_array()?.iter().find(|stream| stream["codec_type"] == kind);
+    let video = first("video").ok_or_else(|| Error::Video(format!("{} has no video stream", path.display())))?;
+    let frame_rate = video["avg_frame_rate"].as_str().unwrap_or_default();
     let fps = match frame_rate.split_once('/') {
         Some((n, d)) => n.parse::<f64>().ok().zip(d.parse::<f64>().ok()).map(|(n, d)| n / d),
         None => frame_rate.parse().ok(),
     }
     .filter(|fps| fps.is_finite() && *fps > 0.0)
     .ok_or_else(|| Error::Video(format!("frame rate {frame_rate} is unusable")))?;
-    let parse = |s: &String| s.parse().map_err(|_| Error::Video(format!("bad dimension {s}")));
-    let audio_codec = probe_entries(path, "a:0", "stream=codec_name")?.into_iter().next();
-    let counted = probe_entries(path, "v:0", "stream=nb_frames")?.first().and_then(|n| n.parse().ok());
-    let estimated = || {
-        let duration: f64 = probe_entries(path, "", "format=duration").ok()?.first()?.parse().ok()?;
-        Some((duration * fps).round() as usize)
-    };
-    let (width, height) = (parse(width)?, parse(height)?);
+    let side = |name: &str| video[name].as_u64().map(|n| n as usize).ok_or_else(|| Error::Video(format!("{} has no {name}", path.display())));
+    let stored = (side("width")?, side("height")?);
+    let rotation = video["side_data_list"].as_array().and_then(|list| list.iter().find_map(|data| data["rotation"].as_f64())).unwrap_or(0.0);
+    let (width, height) = if quarter_turned(rotation) { (stored.1, stored.0) } else { stored };
+    let number = |value: &Value| value.as_str().and_then(|n| n.parse::<f64>().ok());
+    // VP8 stores frames that are never shown as packets of their own.
+    let times = if video["codec_name"] == "vp8" { vec![] } else { packet_times(path, number(&probed["format"]["start_time"]).unwrap_or(0.0))? };
     Ok(VideoInfo {
         width,
         height,
         source_size: (width, height),
-        frame_rate: frame_rate.clone(),
+        frame_rate: frame_rate.to_owned(),
         fps,
-        frames: counted.filter(|&n| n > 0).or_else(estimated),
-        audio_codec,
+        frames: number(&video["nb_frames"])
+            .map(|n| n as usize)
+            .or(Some(times.len()))
+            .filter(|&n| n > 0)
+            .or_else(|| Some((number(&probed["format"]["duration"])? * fps).round() as usize)),
+        times: varies(&times, fps).then_some(times),
+        color: Color::of(video, stored),
+        audio_codec: first("audio").and_then(|audio| audio["codec_name"].as_str()).map(str::to_owned),
     })
+}
+
+/// Whether a display matrix's `rotation`, in degrees, swaps width and height.
+fn quarter_turned(rotation: f64) -> bool {
+    (rotation.rem_euclid(180.0) - 90.0).abs() < 1.0
+}
+
+/// When each packet of the first video stream shows, in order, in seconds after `start`. Empty
+/// when the file does not say for all of them, as an AVI does not.
+fn packet_times(path: &Path, start: f64) -> Result<Vec<f64>> {
+    let mut times = vec![];
+    for packet in probe_entries(path, "v:0", "packet=pts_time,flags")?.chunks_exact(2) {
+        // An edit list cuts these: they are decoded, but not shown.
+        if packet[1].contains('D') {
+            continue;
+        }
+        match packet[0].parse::<f64>() {
+            Ok(time) => times.push(time - start),
+            Err(_) => return Ok(vec![]),
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    Ok(times)
+}
+
+/// Whether frames at `times` stray more than half a frame from a constant `fps` that starts with
+/// the file: they come unevenly, or the picture starts after the sound.
+fn varies(times: &[f64], fps: f64) -> bool {
+    times.iter().enumerate().any(|(i, time)| (time - i as f64 / fps).abs() > 0.5 / fps)
 }
 
 /// Decoded RGB24 frames of the first video stream, read on a background thread.
@@ -116,11 +235,11 @@ impl FrameReader {
             Decoder::VideoToolbox => &["-hwaccel", "videotoolbox"],
         };
         let mut child = Command::new("ffmpeg")
-            .args(["-v", "error", "-noautorotate"])
+            .args(["-v", "error"])
             .args(hwaccel)
             .arg("-i")
             .arg(path)
-            .args(info.scale_filter())
+            .args(["-vf", &info.rgb_filter()])
             .args(["-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -174,9 +293,9 @@ pub fn sample_frames(path: &Path, info: &VideoInfo, start: usize, frames: usize,
     for i in 0..count {
         let frame = start as f64 + (i as f64 + 0.5) * frames as f64 / count as f64;
         let output = Command::new("ffmpeg")
-            .args(["-v", "error", "-noautorotate", "-ss", &format!("{:.3}", frame / info.fps), "-i"])
+            .args(["-v", "error", "-ss", &format!("{:.3}", frame / info.fps), "-i"])
             .arg(path)
-            .args(info.scale_filter())
+            .args(["-vf", &info.rgb_filter()])
             .args(["-map", "0:v:0", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
             .stdin(Stdio::null())
             .output()
@@ -240,13 +359,69 @@ impl std::str::FromStr for Encoder {
 }
 
 impl Encoder {
-    /// Encoder arguments; VideoToolbox runs at constant quality 75 of 100, about 49 dB from the frames on 540p output against 51 dB for x264 at two thirds of the size.
-    fn args(self) -> &'static [&'static str] {
+    /// Encoder arguments, and the pixel format it takes. HDR is always 10-bit HEVC: QuickTime plays
+    /// no 10-bit H.264. VideoToolbox runs at constant quality 75 of 100, about 49 dB from the frames on 540p output against 51 dB for x264 at two thirds of the size.
+    fn args(self, hdr: bool) -> &'static [&'static str] {
         match self {
-            Self::X264 => &["-c:v", "libx264", "-crf", "18", "-preset", "fast"],
-            Self::H264VideoToolbox => &["-c:v", "h264_videotoolbox", "-q:v", "75"],
-            Self::HevcVideoToolbox => &["-c:v", "hevc_videotoolbox", "-q:v", "75", "-tag:v", "hvc1"],
+            _ if hdr => &["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-q:v", "75", "-tag:v", "hvc1", "-pix_fmt", "p010le"],
+            Self::X264 => &["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p"],
+            Self::H264VideoToolbox => &["-c:v", "h264_videotoolbox", "-q:v", "75", "-pix_fmt", "yuv420p"],
+            Self::HevcVideoToolbox => &["-c:v", "hevc_videotoolbox", "-q:v", "75", "-tag:v", "hvc1", "-pix_fmt", "yuv420p"],
         }
+    }
+}
+
+/// Just enough Matroska to hand ffmpeg raw frames that each carry their time, which a bare
+/// `rawvideo` pipe cannot.
+mod matroska {
+    /// Times are in microseconds.
+    pub const TICKS_PER_SECOND: f64 = 1e6;
+    /// The least between two frames: over a tick of the MP4's 90 kHz clock.
+    pub const MIN_STEP: u64 = 12;
+    /// ffmpeg refuses a block of 256 MiB or more.
+    pub const MAX_FRAME: usize = (1 << 28) - 16;
+
+    /// A size in its eight-byte form.
+    fn size(bytes: usize) -> [u8; 8] {
+        (1 << 56 | bytes as u64).to_be_bytes()
+    }
+
+    fn element(id: &[u8], payload: &[u8]) -> Vec<u8> {
+        [id, &size(payload.len()), payload].concat()
+    }
+
+    fn number(id: &[u8], value: u64) -> Vec<u8> {
+        element(id, &value.to_be_bytes())
+    }
+
+    /// Everything before the first frame, for RGB24 frames that come `fps` to the second on average.
+    pub fn header(width: usize, height: usize, fps: f64) -> Vec<u8> {
+        let doc_type = [element(&[0x42, 0x82], b"matroska"), number(&[0x42, 0x87], 4), number(&[0x42, 0x85], 2)].concat();
+        let picture = [number(&[0xb0], width as u64), number(&[0xba], height as u64), element(&[0x2e, 0xb5, 0x24], b"RGB\x18")].concat();
+        let track = [
+            number(&[0xd7], 1),
+            number(&[0x73, 0xc5], 1),
+            number(&[0x83], 1),
+            element(&[0x86], b"V_UNCOMPRESSED"),
+            number(&[0x23, 0xe3, 0x83], (1e9 / fps).round() as u64),
+            element(&[0xe0], &picture),
+        ]
+        .concat();
+        [
+            element(&[0x1a, 0x45, 0xdf, 0xa3], &doc_type),
+            // The segment runs to the end of the stream: its size is unknown.
+            vec![0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+            element(&[0x15, 0x49, 0xa9, 0x66], &number(&[0x2a, 0xd7, 0xb1], 1000)),
+            element(&[0x16, 0x54, 0xae, 0x6b], &element(&[0xae], &track)),
+        ]
+        .concat()
+    }
+
+    /// What goes before the `bytes` of a frame shown at `time`: a cluster of its own.
+    pub fn frame_header(time: u64, bytes: usize) -> Vec<u8> {
+        let time = number(&[0xe7], time);
+        let block = [&[0xa3][..], &size(4 + bytes), &[0x81, 0, 0, 0x80]].concat();
+        [&[0x1f, 0x43, 0xb6, 0x75][..], &size(time.len() + block.len() + bytes), &time, &block].concat()
     }
 }
 
@@ -262,20 +437,30 @@ pub struct FrameWriter {
 }
 
 impl FrameWriter {
-    /// Frames of `size` (width, height).
+    /// Frames of `size` (width, height), with the color and the timing of `source`'s from
+    /// `start_frame` on.
     pub fn create(
         output: &Path,
         size: (usize, usize),
-        frame_rate: &str,
+        source: &VideoInfo,
+        start_frame: usize,
         audio: Option<AudioSource>,
         encoder: Encoder,
     ) -> Result<Self> {
         let (width, height) = size;
         let partial = output.with_extension("partial.mp4");
         let mut command = Command::new("ffmpeg");
-        command
-            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-            .args(["-s", &format!("{width}x{height}"), "-framerate", frame_rate, "-i", "-"]);
+        command.args(["-v", "error", "-y"]);
+        let frame_size = width * height * 3;
+        let source = source.clone();
+        let timed = source.times.is_some() && frame_size < matroska::MAX_FRAME;
+        if timed {
+            command.args(["-f", "matroska", "-i", "-"]);
+        } else {
+            command
+                .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{width}x{height}")])
+                .args(["-framerate", &source.frame_rate, "-i", "-"]);
+        }
         if let Some(audio) = &audio {
             command.args(["-ss", &format!("{:.6}", audio.start_seconds)]);
             if let Some(duration) = audio.duration_seconds {
@@ -291,9 +476,17 @@ impl FrameWriter {
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(Error::Video("output size must be even".into()));
         }
+        if timed {
+            command.args(["-fps_mode", "passthrough", "-enc_time_base", "1:90000", "-video_track_timescale", "90000"]);
+        }
+        let Color { matrix, primaries, transfer } = &source.color;
+        let to_yuv = format!(
+            "scale=out_color_matrix={}:out_range=tv,setparams=range=tv:colorspace={matrix}:color_primaries={primaries}:color_trc={transfer}",
+            source.color.scale_matrix()
+        );
         let mut child = command
-            .args(encoder.args())
-            .args(["-pix_fmt", "yuv420p"])
+            .args(["-vf", &to_yuv])
+            .args(encoder.args(source.color.is_hdr()))
             .args(["-movflags", "+faststart", "-f", "mp4"])
             .arg(&partial)
             .stdin(Stdio::piped())
@@ -301,14 +494,29 @@ impl FrameWriter {
             .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
         let mut stdin: ChildStdin = child.stdin.take().unwrap();
         let (frames, receiver) = sync_channel::<Vec<u8>>(QUEUE);
-        let thread = std::thread::spawn(move || receiver.iter().try_for_each(|frame| stdin.write_all(&frame)));
+        let thread = std::thread::spawn(move || {
+            if !timed {
+                return receiver.iter().try_for_each(|frame| stdin.write_all(&frame));
+            }
+            stdin.write_all(&matroska::header(width, height, source.fps))?;
+            let start = source.time_of(start_frame);
+            let mut next = 0;
+            for (i, frame) in receiver.iter().enumerate() {
+                // Encoders refuse two frames at one time.
+                let time = (((source.time_of(start_frame + i) - start) * matroska::TICKS_PER_SECOND).round() as u64).max(next);
+                next = time + matroska::MIN_STEP;
+                stdin.write_all(&matroska::frame_header(time, frame.len()))?;
+                stdin.write_all(&frame)?;
+            }
+            Ok(())
+        });
         Ok(Self {
             child,
             frames: Some(frames),
             thread: Some(thread),
             partial,
             output: output.to_owned(),
-            frame_size: width * height * 3,
+            frame_size,
         })
     }
 
@@ -512,7 +720,74 @@ impl ImageWriter {
 
 #[cfg(test)]
 mod tests {
-    use super::shrink_to;
+    use super::*;
+
+    /// Writes one 64x48 gray frame for each of `times`, in `color`, and returns the file.
+    fn write_clip(name: &str, times: &[f64], color: Color) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("relayvsr-{}-{name}.mp4", std::process::id()));
+        let source = VideoInfo { frame_rate: "20".into(), fps: 20.0, times: Some(times.to_vec()), color, ..VideoInfo::image(64, 48) };
+        let mut writer = FrameWriter::create(&path, (64, 48), &source, 0, None, Encoder::X264).unwrap();
+        for i in 0..times.len() {
+            writer.write(vec![20 * i as u8; 64 * 48 * 3]).unwrap();
+        }
+        writer.finish().unwrap();
+        path
+    }
+
+    fn bt709() -> Color {
+        Color::of(&Value::Null, (1920, 1080))
+    }
+
+    #[test]
+    fn frames_keep_their_times() {
+        let times = [0.0, 0.033, 0.066, 0.3, 0.5, 0.51];
+        let path = write_clip("times", &times, bt709());
+        let written = probe(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        for (i, time) in times.iter().enumerate() {
+            assert!((written.time_of(i) - time).abs() < 1e-4, "frame {i} at {}, not {time}", written.time_of(i));
+        }
+        assert_eq!(written.color, bt709());
+    }
+
+    #[test]
+    fn a_turned_video_decodes_upright() {
+        let flat = write_clip("flat", &[0.0, 0.05, 0.1], bt709());
+        let turned = flat.with_extension("turned.mp4");
+        let status = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-display_rotation", "90", "-i"])
+            .arg(&flat)
+            .args(["-c", "copy"])
+            .arg(&turned)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let info = probe(&turned).unwrap();
+        let frames = FrameReader::open(&turned, &info, Decoder::Software).unwrap().count();
+        for path in [flat, turned] {
+            std::fs::remove_file(path).unwrap();
+        }
+        assert_eq!((info.width, info.height, frames), (48, 64, 3));
+    }
+
+    #[test]
+    fn untagged_video_is_what_macos_takes_it_for() {
+        let matrix = |size| Color::of(&Value::Null, size).matrix;
+        assert_eq!(matrix((704, 480)), "smpte170m");
+        assert_eq!(matrix((720, 480)), "bt709");
+        assert_eq!(matrix((360, 640)), "bt709");
+        let hlg = serde_json::json!({"color_space": "bt2020nc", "color_transfer": "arib-std-b67", "color_primaries": "bt2020"});
+        assert!(Color::of(&hlg, (1920, 1080)).is_hdr());
+        assert!(!bt709().is_hdr());
+    }
+
+    #[test]
+    fn tells_uneven_frames_from_rounded_times() {
+        assert!(!varies(&[0.0, 0.033, 0.067, 0.1], 30.0));
+        assert!(varies(&[0.0, 0.033, 0.067, 0.2], 30.0));
+        assert!(varies(&[0.5, 0.533, 0.567, 0.6], 30.0), "the picture starts after the sound");
+        assert!(!varies(&[], 30.0));
+    }
 
     #[test]
     fn shrinks_the_shorter_side_in_either_orientation() {

@@ -9,6 +9,8 @@ for name in first second quick; do cp "$root/inference/clips/demo_180p_5s_audio.
 clip() { ffmpeg -v error -i "$root/inference/clips/demo_540p_5s.mp4" -an -frames:v 16 -vf "$2" "$dir/$1.mp4"; }
 clip wide null
 clip tall crop=304:540,scale=360:640
+# Stored on its side, as a phone stores a portrait video.
+ffmpeg -v error -display_rotation 90 -i "$dir/wide.mp4" -c copy "$dir/turned.mp4"
 # The test host has no data directory, so point the app at the weights it downloaded.
 export UNSQUISH_WEIGHTS="$HOME/Library/Application Support/app.unsquish/weights"
 check() {
@@ -23,6 +25,7 @@ check quick.x4.fast.mp4 hevc,1248,80
 check quick.x2.balanced.mp4 hevc,624,80
 check wide.x2.fast.mp4 hevc,1280,16 silent
 check tall.x2.fast.mp4 hevc,540,16 silent
+check turned.x2.fast.mp4 hevc,1080,16 silent
 [ "${1:-}" = fast ] && exit
 (cd "$root/app" && nsh test batch.test.tsx --target macos)
 check first.x4.mp4 hevc,1248,80
