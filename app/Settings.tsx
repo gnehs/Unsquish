@@ -2,7 +2,8 @@ import { signal, effect, View, Text, Scroll } from "nsh";
 import { t } from "nsh/i18n";
 import { revealPath } from "nsh/desktop";
 import fs from "fs/promises";
-import { Icon, Button, ToolbarButton, Segmented, Dropdown, Group, Row, Bar, ask, type IconName } from "./ui";
+import { Icon, Button, ToolbarButton, Segmented, Dropdown, Group, Row, Bar, Panel, ask, type IconName } from "./ui";
+import { springing } from "./motion";
 import { language, appearance, defaults, setLanguage, setAppearance, setDefaults, settingsOpen, type Appearance, type Language } from "./preferences";
 import { models, weightsDir, freeBytes, type Model } from "./weights";
 import type { Encoder, Decoder } from "./queue";
@@ -245,36 +246,41 @@ function Models() {
   );
 }
 
+/** The panel is as tall as each tab needs, as the system's settings windows are. */
+const heights: Record<Tab, number> = { general: 384, output: 284, models: 620 };
+
 /** A panel over the main window: Escape, a press beside it or its close button closes it. */
 export function Settings() {
   return (
-    <View class="w-[640px] h-[560px] max-h-full overflow-hidden rounded-[22px] corner-squircle border border-border bg-background shadow-lg">
-      <View class="h-[68px] items-center justify-end pb-2 border-b border-border">
-        <View class="absolute top-2.5 right-2.5">
-          <ToolbarButton icon="x" tooltip={t("settings.close")} testID="close-settings" onPress={() => settingsOpen.set(false)} />
+    <Panel class="w-[600px] max-h-full overflow-hidden rounded-[26px] corner-squircle border border-border bg-background shadow-lg">
+      <View class="shrink" style={{ height: heights[tab()], ...springing("all", 420, 38) }}>
+        <View class="h-[68px] items-center justify-end pb-2 border-b border-border">
+          <View class="absolute top-2.5 right-2.5">
+            <ToolbarButton icon="x" tooltip={t("settings.close")} testID="close-settings" onPress={() => settingsOpen.set(false)} />
+          </View>
+          <View class="flex-row gap-0.5">
+            {tabs.map((item) => {
+              const on = () => tab() === item.value;
+              return (
+                <View
+                  role="button"
+                  testID={`tab-${item.value}`}
+                  onPress={() => tab.set(item.value)}
+                  class={`min-w-[68px] items-center gap-[3px] rounded-[10px] px-3 pt-1.5 pb-1 transition-colors duration-100 ${on() ? "bg-fill" : "active:bg-muted"}`}
+                >
+                  <Icon name={item.icon} size={22} color={on() ? "primary" : "muted-foreground"} />
+                  <Text class={`text-[11px] ${on() ? "text-primary" : "text-muted-foreground"}`}>{t(`settings.${item.value}`)}</Text>
+                </View>
+              );
+            })}
+          </View>
         </View>
-        <View class="flex-row gap-0.5">
-          {tabs.map((item) => {
-            const on = () => tab() === item.value;
-            return (
-              <View
-                role="button"
-                testID={`tab-${item.value}`}
-                onPress={() => tab.set(item.value)}
-                class={`min-w-[68px] items-center gap-[3px] rounded-lg px-3 pt-1.5 pb-1 ${on() ? "bg-fill" : "active:bg-muted"}`}
-              >
-                <Icon name={item.icon} size={22} color={on() ? "primary" : "muted-foreground"} />
-                <Text class={`text-[11px] ${on() ? "text-primary" : "text-muted-foreground"}`}>{t(`settings.${item.value}`)}</Text>
-              </View>
-            );
-          })}
-        </View>
+        <Scroll class="flex-1">
+          <View class="px-5 py-5 gap-5">
+            {() => (tab() === "general" ? <General /> : tab() === "output" ? <Output /> : <Models />)}
+          </View>
+        </Scroll>
       </View>
-      <Scroll class="flex-1">
-        <View class="px-5 py-5 gap-5">
-          {() => (tab() === "general" ? <General /> : tab() === "output" ? <Output /> : <Models />)}
-        </View>
-      </Scroll>
-    </View>
+    </Panel>
   );
 }

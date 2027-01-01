@@ -18,8 +18,11 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
 - **Preview.** While a task runs, the latest frame shows before and after, zoomed by pinching, the
   mouse wheel or a double-click (again to return to the whole frame) and moved by dragging, in two
   views chosen in the toolbar: 分割畫面 (side by side, zoomed together) and 左右拉 (drag the
-  divider across one image). A finished task plays its video, or shows its last frame, with buttons in the toolbar to show the result in Finder and to open it. A finished image
-  opens in the same views against its source, at full size.
+  divider across one image). A finished task plays its video, or shows its last frame. A finished
+  image opens in the same views against its source, at full size. Until there is a preview, the
+  input's still is shown in its place.
+- **Dock.** A capsule under the frame says how far the shown task is and what can be done next:
+  cancel it, show its result in Finder or open it, or try again.
 - **Fast and balanced modes**, chosen when adding files, upscale with macOS's own super resolution
   instead of RelayVSR: faster, with softer detail. Fast needs no download; macOS downloads the
   balanced one's model the first time a task runs on it, and the task shows how far it is. Their
@@ -58,8 +61,10 @@ app's own (`canvas`, `fill`, `segment`, `track`, `grouped`, `glass` and the `gla
 `tertiary`). The grays are neutral, as the system's are, and the brand purple is the only tint. The
 icons are the SVGs in `icons/`, tinted with opaque theme colors.
 
-What floats is Liquid Glass on macOS 26 and later: the toolbar's controls, menus, help tags,
-questions, the page's main button, and the labels and handle over a comparison. `glass.ts` lists
+[DESIGN.md](DESIGN.md) says how the screens are composed and what moves.
+
+What floats is Liquid Glass on macOS 26 and later: the toolbar's controls, the dock, menus, help
+tags, questions, the page's main button, and the labels and handle over a comparison. `glass.ts` lists
 these surfaces, following
 [nsh's design guide](https://github.com/longbridge/nsh/blob/main/website/docs/design-guides.md#liquid-glass-and-macos-style-interfaces):
 a surface's color is its glass's tint, never a background, which would flatten the glass. Pages,
@@ -91,7 +96,8 @@ cd app && nsh run
 
 ## Testing
 
-`nsh test glass.test.tsx` holds the glass's styles; it runs headless and needs nothing else.
+`nsh test glass.test.tsx` holds the glass's styles and `nsh test frame.test.tsx` where the frame
+goes; both run headless and need nothing else.
 
 `scripts/batch-test.sh` runs a batch of two clips, at x4 and x2, through the app on the macOS
 host, then checks that both videos have the expected size, frame count and audio. It needs the

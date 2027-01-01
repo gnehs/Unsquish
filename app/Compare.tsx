@@ -1,6 +1,9 @@
-import { signal, computed, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent, type Point } from "nsh";
+import { signal, computed, token, View, Text, Image, Scroll, type JSX, type ImageAsset, type ScrollRef, type ScrollEvent, type Point } from "nsh";
 import { t } from "nsh/i18n";
+import { fileUrl, fit, frameShadow, middle, RADIUS, type Box } from "./frame";
 import { glass } from "./glass";
+import { glide, hold } from "./motion";
+import { ScrollEdge } from "./Stage";
 import { Segmented, compact, icons } from "./ui";
 
 export type CompareMode = "split" | "swipe";
@@ -8,30 +11,14 @@ export type CompareMode = "split" | "swipe";
 /** Shared by every job, so the view stays as the user left it. */
 export const mode = signal<CompareMode>("swipe");
 const swipe = signal(0.5);
+/** Where the user left the divider, which is where an unveiling ends. */
+let swipeRest = 0.5;
+/** The jobs whose result has been shown: the divider draws the first look at each across its frame. */
+const unveiled = new Set<string>();
 
 const MAX_ZOOM = 12;
 /** How much one mouse wheel notch zooms. */
 const WHEEL_STEP = 1.15;
-
-export function fileUrl(path: string) {
-  return "file://" + path.split("/").map(encodeURIComponent).join("/");
-}
-
-/** The room kept around the frame at no zoom; zoomed, the frame runs to the pane's edges. */
-const MARGIN = 20;
-
-/** The largest box of `aspect` (width over height) inside `size` less its margin, centred. */
-function fit(size: { width: number; height: number }, aspect: number) {
-  const room = { width: Math.max(0, size.width - 2 * MARGIN), height: Math.max(0, size.height - 2 * MARGIN) };
-  const width = Math.min(room.width, room.height * aspect);
-  const height = width / aspect;
-  return { width, height, left: (size.width - width) / 2, top: (size.height - height) / 2 };
-}
-
-/** The frame's corner radius at no zoom; it shrinks as the frame grows, so the corners look the same. */
-const RADIUS = 8;
-
-type Box = ReturnType<typeof fit>;
 
 /** A label pinned inside a corner of the frame's unzoomed box. It sits over the pane, so it keeps its size as the frame zooms. */
 function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; box: () => Box }) {
@@ -55,7 +42,7 @@ function Badge(props: { text: string; side: "left" | "right"; accent?: boolean; 
  * line dragged left and right.
  * `label` names the output's side. `Stage` is the canvas, `Tools` its controls, for the toolbar.
  */
-export function createCompare(props: { input: () => string; output: () => string; aspect: () => number; label: () => string; narrow?: () => boolean }) {
+export function createCompare(props: { id: string; input: () => string; output: () => string; aspect: () => number; label: () => string; narrow?: () => boolean }) {
   const size = signal({ width: 0, height: 0 });
   // The job behind `props.aspect` changes at every progress event; its aspect does not.
   const aspect = computed(() => props.aspect());
@@ -195,11 +182,11 @@ export function createCompare(props: { input: () => string; output: () => string
   };
 
   // `src` is read inside the attribute, so a new preview swaps the image without rebuilding the pane.
-  const frame = (box: Box, src: () => string) => (
+  const frame = (box: Box, src: () => string, shadow = false) => (
     <Image
       src={fileUrl(src())}
       class="absolute object-fill"
-      style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom() }}
+      style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom(), ...(shadow ? { boxShadow: frameShadow(1 / zoom()) } : {}) }}
     />
   );
   const box = () => fit(size(), aspect());
@@ -207,18 +194,22 @@ export function createCompare(props: { input: () => string; output: () => string
   const Split = () => (
     <View class="flex-1 flex-row">
       <View class="flex-1">
-        <Pane index={0}>{(box) => frame(box, props.input)}</Pane>
+        <Pane index={0}>{(box) => frame(box, props.input, true)}</Pane>
         <Badge text={t("compare.original")} side="left" box={box} />
       </View>
-      <View class="w-px bg-border" />
       <View class="flex-1">
-        <Pane index={1}>{(box) => frame(box, props.output)}</Pane>
+        <Pane index={1}>{(box) => frame(box, props.output, true)}</Pane>
         <Badge text={props.label()} side="left" accent box={box} />
       </View>
     </View>
   );
 
   const Swipe = () => {
+    if (!unveiled.has(props.id)) {
+      unveiled.add(props.id);
+      swipe.set(1);
+      glide(swipe, swipeRest, 1100, 250);
+    }
     let frameBox = { left: 0, top: 0, width: 1, height: 1 };
     let from = 0;
     const clamp = (value: number) => Math.min(1, Math.max(0, value));
@@ -231,11 +222,15 @@ export function createCompare(props: { input: () => string; output: () => string
         return Math.abs(at.x - (b.left + b.width * swipe())) * zoom() <= 22;
       },
       start: (at) => {
+        hold(swipe);
         // Unzoomed, a press anywhere puts the divider there; zoomed, it was pressed near it and stays.
         if (zoom() <= 1.01) swipe.set(clamp((at.x - frameBox.left) / frameBox.width));
-        from = swipe();
+        from = swipeRest = swipe();
       },
-      move: (moved) => swipe.set(clamp(from + moved.x / zoom() / frameBox.width)),
+      move: (moved) => {
+        swipeRest = clamp(from + moved.x / zoom() / frameBox.width);
+        swipe.set(swipeRest);
+      },
     };
     return (
       <View class="flex-1">
@@ -246,12 +241,12 @@ export function createCompare(props: { input: () => string; output: () => string
             // The line and handle sit in the zoomed content: sized by 1 / zoom they keep their size on
             // screen, and the handle stays at the middle of what the pane shows.
             const unit = () => 1 / zoom();
-            const middle = () => (offset().y + size().height / 2) / zoom() - box.top;
+            const center = () => (offset().y + middle(size().height)) / zoom() - box.top;
             return (
               <View
                 testID="swipe-frame"
                 class="absolute overflow-hidden"
-                style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom(), ...(zoom() > 1.01 ? {} : { cursor: "ew-resize" }) }}
+                style={{ left: box.left, top: box.top, width: box.width, height: box.height, borderRadius: RADIUS / zoom(), boxShadow: frameShadow(unit()), ...(zoom() > 1.01 ? {} : { cursor: "ew-resize" }) }}
               >
                 {frame({ left: 0, top: 0, width: box.width, height: box.height }, props.output)}
                 <View class="absolute left-0 top-0 bottom-0 overflow-hidden" style={{ width: at() }}>
@@ -261,10 +256,10 @@ export function createCompare(props: { input: () => string; output: () => string
                 <View
                   testID="swipe-handle"
                   class="absolute flex-row items-center justify-center rounded-full"
-                  style={{ ...glass("knob"), left: at() - 18 * unit(), top: middle() - 18 * unit(), width: 36 * unit(), height: 36 * unit(), cursor: "ew-resize", boxShadow: `0 0 0 ${0.5 * unit()}px #00000026, 0 ${2 * unit()}px ${6 * unit()}px #00000033, 0 ${8 * unit()}px ${20 * unit()}px #00000026` }}
+                  style={{ ...glass("knob"), left: at() - 18 * unit(), top: center() - 18 * unit(), width: 36 * unit(), height: 36 * unit(), cursor: "ew-resize", boxShadow: `0 0 0 ${0.5 * unit()}px #00000026, 0 ${2 * unit()}px ${6 * unit()}px #00000033, 0 ${8 * unit()}px ${20 * unit()}px #00000026` }}
                 >
-                  <Image src={icons.chevronLeft as ImageAsset} style={{ width: 13 * unit(), height: 13 * unit(), marginRight: -2 * unit(), tintColor: "#3b3944" }} />
-                  <Image src={icons.chevronRight as ImageAsset} style={{ width: 13 * unit(), height: 13 * unit(), marginLeft: -2 * unit(), tintColor: "#3b3944" }} />
+                  <Image src={icons.chevronLeft as ImageAsset} style={{ width: 13 * unit(), height: 13 * unit(), marginRight: -2 * unit(), tintColor: token("knob-ink") }} />
+                  <Image src={icons.chevronRight as ImageAsset} style={{ width: 13 * unit(), height: 13 * unit(), marginLeft: -2 * unit(), tintColor: token("knob-ink") }} />
                 </View>
               </View>
             );
@@ -285,7 +280,12 @@ export function createCompare(props: { input: () => string; output: () => string
     mode.set(value);
   };
 
-  const Stage = () => <View class="flex-1 bg-canvas">{mode() === "split" ? <Split /> : <Swipe />}</View>;
+  const Stage = () => (
+    <View class="absolute inset-0">
+      {mode() === "split" ? <Split /> : <Swipe />}
+      <ScrollEdge on={() => zoom() > 1.01} />
+    </View>
+  );
 
   const Tools = () => (
     <>

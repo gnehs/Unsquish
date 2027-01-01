@@ -1,15 +1,20 @@
-import { mount, signal, computed, untracked, effect, token, windowSize, type Signal, View, Text, Image, Scroll, Video, type JSX } from "nsh";
+import { mount, signal, computed, createMotion, untracked, effect, windowSize, type Signal, View, Text, Image, Scroll, Video, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Dialog, NumberInput, Slider } from "nsh/base";
 import { Window, Menu, Application, openPath, revealPath, titleBar } from "nsh/desktop";
 import process from "process";
-import { createCompare, fileUrl } from "./Compare";
+import { createCompare } from "./Compare";
+import { clock, duration, fileName, fps, gigabytes, dimensions, modelName } from "./format";
+import { fileUrl } from "./frame";
+import { glass } from "./glass";
+import { Hero } from "./Hero";
+import { springing, wave } from "./motion";
+import { Ambient, Dock, Framed } from "./Stage";
 import { missingTools } from "./tools";
 import { Settings } from "./Settings";
-import { Icon, Button, ToolbarButton, ToolbarItem, Glass, Segmented, Dropdown, Bar, Prompt, ask } from "./ui";
+import { Icon, Button, ToolbarButton, Segmented, Dropdown, Bar, Prompt, ask } from "./ui";
 import { models, type Model } from "./weights";
 import { defaults, setDefaults, settingsOpen, loadSettings } from "./preferences";
-import appIcon from "./icon/AppIcon.png";
 import {
   jobs, now, active, queueRemaining, remaining, progress, add, probeAll, remove, cancel, retry, clearFinished, isImage, isVideo, inputSize, shrink, modelReady,
   type Job, type ModelKind, type Scale, type Probed, type Task,
@@ -26,29 +31,6 @@ const selected = computed(() => {
   const list = jobs();
   return list.find((j) => j.id === selectedId()) ?? active() ?? list[list.length - 1] ?? null;
 });
-
-export function duration(seconds: number) {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
-}
-
-function clock(at: number) {
-  const d = new Date(at);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function fileName(path: string) {
-  return path.split("/").pop() ?? path;
-}
-
-/** Processing speed, from seconds per frame. */
-function fps(secondsPerFrame: number) {
-  const rate = 1 / Math.max(secondsPerFrame, 1e-6);
-  return `${rate < 10 ? rate.toFixed(2) : rate.toFixed(1)} fps`;
-}
 
 /** The smallest shorter side the dialog shrinks to. */
 const smallestSide = 180;
@@ -80,7 +62,9 @@ function ShrinkTo(props: { file: Shrinkable; index: number; name?: string; onCha
   const result = () => {
     const { width, height } = shrink(file.info, chosenSide(file));
     const outputs = [2, 4].map((scale) => `×${scale} ${width * scale}×${height * scale}`).join(" · ");
-    return `${chosenSide(file) ? `${width}×${height}` : t("add.shrinkToOff")} → ${outputs}`;
+    const from = chosenSide(file) ? `${width}×${height}` : t("add.shrinkToOff");
+    // One file's results are on the buttons that choose them.
+    return props.name ? `${from} → ${outputs}` : from;
   };
   return (
     <View class="gap-1.5">
@@ -200,7 +184,16 @@ async function chooseOptions(media: Probed[]): Promise<Task[] | null> {
       </View>
     ),
     cancel: t("add.cancel"),
-    actions: ([2, 4] as const).map((scale) => ({ id: `x${scale}`, label: `×${scale}`, variant: defaults().scale === scale ? "primary" : "secondary" })),
+    actions: ([2, 4] as const).map((scale) => ({
+      id: `x${scale}`,
+      label: `×${scale}`,
+      variant: defaults().scale === scale ? "primary" : "secondary",
+      detail: () => {
+        if (files.length > 1) return "";
+        const { width, height } = shrink(files[0].info, chosenSide(files[0]));
+        return dimensions({ width: width * scale, height: height * scale });
+      },
+    })),
   });
   const scale: Scale | null = id === "x2" ? 2 : id === "x4" ? 4 : null;
   if (!scale) return null;
@@ -311,34 +304,58 @@ function JobRow(props: { job: () => Job }) {
       (kind() === "queued" || kind() === "loading" || kind() === "running") && { label: t("job.cancel"), onSelect: () => cancel(job().id) },
       kind() !== "loading" && kind() !== "running" && { label: t("job.remove"), onSelect: () => remove(job().id) },
     ];
+  const arrival = createMotion({ enter: "fadeInUp", delay: wave(), duration: 300 });
+  const busy = () => kind() === "running" || kind() === "loading";
   return (
     <View
       role="button"
       onPress={() => selectedId.set(job().id)}
       onContextMenu={(e) => Menu.popup(menu(), e.pagePosition)}
-      class={`rounded-[10px] p-2 gap-2 ${isSelected() ? "bg-sidebar-active" : ""}`}
+      class={`flex-row items-center gap-2.5 rounded-[10px] px-2 transition-colors duration-100 ${isSelected() ? "" : "hover:bg-sidebar-hover"}`}
+      style={{ height: ROW, ...arrival.style }}
     >
-      <View class="flex-row items-center gap-2.5">
-        <Thumbnail job={job} />
-        <View class="flex-1 gap-0.5">
-          <View class="flex-row items-center gap-1.5">
-            <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
-              {fileName(job().input)}
-            </Text>
-            <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{job().options.model === "relayvsr" ? `×${job().options.scale}` : `${modelName(job())} ×${job().options.scale}`}</Text>
-          </View>
-          <Text class={`text-[11px] tabular-nums line-clamp-1 ${kind() === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
-            {status(job(), now())}
+      <Thumbnail job={job} />
+      <View class="flex-1 gap-0.5">
+        <View class="flex-row items-center gap-1.5">
+          <Text class="flex-1 text-[13px] font-semibold line-clamp-1 text-sidebar-foreground">
+            {fileName(job().input)}
           </Text>
+          <Text class="text-[11px] font-medium tabular-nums text-muted-foreground">{job().options.model === "relayvsr" ? `×${job().options.scale}` : `${modelName(job())} ×${job().options.scale}`}</Text>
         </View>
+        <Text class={`text-[11px] tabular-nums line-clamp-1 ${kind() === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+          {status(job(), now())}
+        </Text>
+        {busy() ? (
+          <View class="pt-0.5">
+            <Bar value={progress(job(), now())} height={3} busy={kind() === "loading" && !job().info.image} />
+          </View>
+        ) : null}
       </View>
-      {kind() === "running" || kind() === "loading" ? <Bar value={progress(job(), now())} height={3} busy={kind() === "loading" && !job().info.image} /> : null}
     </View>
   );
 }
 
-function gigabytes(bytes: number) {
-  return `${(bytes / 1e9).toFixed(1)} GB`;
+/** Every row is this tall, so the selection knows where each one is. */
+const ROW = 58;
+
+/** The queue, its selection sliding from row to row. */
+function Queue() {
+  const ids = computed(() => jobs().map((job) => job.id));
+  const at = () => jobs().findIndex((job) => job.id === selected()?.id);
+  return (
+    <View class="px-2.5 pb-2">
+      <View
+        class="absolute left-2.5 right-2.5 top-0 rounded-[10px] bg-sidebar-active"
+        style={{ height: ROW, transform: [{ translateY: Math.max(0, at()) * ROW }], ...springing("transform", 520, 42) }}
+      />
+      <Each of={ids()}>
+        {(id) => {
+          let last = untracked(() => jobs().find((j) => j.id === id())!);
+          return <JobRow job={() => (last = jobs().find((j) => j.id === id()) ?? last)} />;
+        }}
+      </Each>
+    </View>
+  );
 }
 
 /** Shown in the sidebar while a model that new or queued tasks need is not on disk. */
@@ -415,32 +432,29 @@ const neededScales = computed(() => {
 
 function Sidebar() {
   const finished = () => jobs().filter((j) => j.state.kind === "done" || j.state.kind === "failed" || j.state.kind === "cancelled").length;
+  const queued = computed(() => jobs().length > 0);
   return (
     <View class="w-[300px]">
       <View class="h-[52px] flex-row items-center justify-end pr-2" desktop={{ windowDrag: true }} style={{ paddingLeft: titleBar().left }}>
         <ToolbarButton icon="settings" tooltip={t("settings.title")} testID="open-settings" onPress={() => settingsOpen.set(true)} />
       </View>
       <View class="flex-row items-center gap-2 px-[18px] pt-1 pb-1.5">
-        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">{t("queue.title")}</Text>
+        <Text class="flex-1 text-[11px] font-semibold text-muted-foreground">{queued() ? t("queue.title") : ""}</Text>
         {finished() ? (
           <View role="button" testID="clear-finished" onPress={clearFinished} class="h-5 justify-center rounded-[5px] px-1.5 -mr-1.5 transition-colors duration-100 hover:bg-fill active:bg-fill-hover">
             <Text class="text-[11px] font-medium text-muted-foreground">{t("queue.clear")}</Text>
           </View>
         ) : null}
       </View>
-      <Scroll class="flex-1">
-        <View class="px-2.5 pb-2 gap-px">
-          {() =>
-            jobs().length === 0 ? (
-              <View class="items-center py-10 gap-1 px-6">
-                <Text class="text-[13px] font-medium text-muted-foreground">{t("queue.empty")}</Text>
-                <Text class="text-[11px] text-center text-muted-foreground">{t("queue.emptyBody")}</Text>
-              </View>
-            ) : (
-              jobs().map((job) => <JobRow job={() => jobs().find((j) => j.id === job.id) ?? job} />)
-            )
-          }
-        </View>
+      <Scroll class="flex-1" fadingEdgeLength={12}>
+        {queued() ? (
+          <Queue />
+        ) : (
+          <View class="items-center pt-[200px] gap-1 px-6">
+            <Text class="text-[13px] font-medium text-muted-foreground">{t("queue.empty")}</Text>
+            <Text class="text-[11px] text-center text-muted-foreground">{t("queue.emptyBody")}</Text>
+          </View>
+        )}
       </Scroll>
       {models
         .filter((model) => model.state().kind !== "ready" && neededScales().has(model.scale))
@@ -465,24 +479,13 @@ function Sidebar() {
   );
 }
 
-/** The window's toolbar: what is shown, the tools of the view under it, then adding files. */
-function Toolbar(props: { children?: JSX.Element }) {
-  const job = selected;
+/** The window's toolbar, over the page: what is shown, the tools of the view under it, then adding files. */
+function Toolbar(props: { title: string; detail?: string; children?: JSX.Element }) {
   return (
-    <View class="h-[52px] flex-row items-center gap-2 pl-5 pr-2" desktop={{ windowDrag: true }}>
+    <View class="absolute left-0 right-0 top-0 h-[52px] flex-row items-center gap-2 pl-5 pr-2" desktop={{ windowDrag: true }}>
       <View class="flex-1 gap-px pr-2">
-        {job() ? (
-          <>
-            <Text class="text-[13px] font-bold text-foreground line-clamp-1">{fileName(job()!.state.kind === "done" ? job()!.output : job()!.input)}</Text>
-            <Text class="text-[11px] text-muted-foreground line-clamp-1">
-              {job()!.info.image
-                ? `${sizes(job()!)} · ${t("job.image")}`
-                : `${sizes(job()!)} · ${t("job.frames", { count: String(job()!.info.frames) })} · ${Math.round(job()!.info.fps * 100) / 100} fps`}
-            </Text>
-          </>
-        ) : (
-          <Text class="text-[13px] font-bold text-foreground">Unsquish</Text>
-        )}
+        <Text class="text-[13px] font-bold text-foreground line-clamp-1">{props.title}</Text>
+        {props.detail ? <Text class="text-[11px] tabular-nums text-muted-foreground line-clamp-1">{props.detail}</Text> : null}
       </View>
       {props.children}
       <ToolbarButton icon="plus" tooltip={t("toolbar.add")} testID="add-videos" onPress={chooseFiles} />
@@ -490,122 +493,104 @@ function Toolbar(props: { children?: JSX.Element }) {
   );
 }
 
-function Empty() {
-  return (
-    <>
-      <Toolbar />
-      <DropZone />
-    </>
-  );
-}
-
-function DropZone() {
-  const encoder = () => t(`encoder.${defaults().encoder}`);
-  return (
-    <View class="flex-1 px-3 pb-3">
-      <View class={`flex-1 items-center justify-center gap-5 rounded-[14px] border-2 transition-colors duration-200 ${dragging() ? "border-primary bg-fill" : "border-transparent"}`}>
-        <View class="items-center justify-center" style={{ width: 300, height: 180 }}>
-          <View class="absolute inset-0" style={{ backgroundImage: `radial-gradient(closest-side, ${token("glow")}, transparent)` }} />
-          <Image
-            src={appIcon}
-            style={{ width: 112, height: 112, scale: dragging() ? 1.1 : 1, transitionProperty: "transform", transitionTimingFunction: "spring(300, 18)" }}
-          />
-        </View>
-        <View class="items-center gap-2 max-w-[440px]">
-          <Text class="text-[22px] font-bold text-foreground">{dragging() ? t("empty.drop") : t("empty.title")}</Text>
-          <Text class="text-[13px] leading-5 text-center text-muted-foreground">{t("empty.body")}</Text>
-        </View>
-        <Button label={t("empty.choose")} variant="primary" size="lg" glass onPress={chooseFiles} />
-        <View class="flex-row items-center gap-2">
-          <Text class="text-[11px] text-muted-foreground">{encoder()}</Text>
-          <Text class="text-[11px] text-primary" onPress={() => settingsOpen.set(true)}>{t("empty.change")}</Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-const shownView = computed(() => {
-  const job = selected();
-  return job ? `${job.id}:${job.state.kind === "done" ? "done" : "live"}` : "";
-});
+const shownId = computed(() => selected()?.id ?? null);
 
 function Content() {
   return (
     <View class="flex-1 bg-background">
       {() => {
-        // Rebuild only when another job or its finished view is shown: a rebuild resets the zoom.
-        const [id, view] = shownView().split(":");
-        if (!id) return <Empty />;
-        return view === "done" ? <Finished /> : <Live />;
+        const id = shownId();
+        return id === null ? (
+          <>
+            <Hero dragging={dragging} onChoose={chooseFiles} />
+            <Toolbar title="Unsquish" />
+          </>
+        ) : (
+          <JobView id={id} />
+        );
       }}
     </View>
   );
 }
 
-/** What the upscaled side of a comparison is called. */
-function modelName(job: Job) {
-  return job.options.model === "relayvsr" ? "RelayVSR" : t(`add.model.${job.options.model}`);
-}
-
-/** The latest before/after preview the CLI wrote. */
-function Live() {
-  const job = () => selected()!;
-  const hasPreview = computed(() => job().preview !== null);
-  const compare = createCompare({ input: () => job().preview!.input, output: () => job().preview!.output, aspect: () => job().info.width / job().info.height, label: () => modelName(job()) });
+/** One job from the queue to its result: its frame stays where it is while what it shows changes. */
+function JobView(props: { id: string }) {
+  // The row is gone from the queue a moment before this view is.
+  let last = untracked(() => jobs().find((j) => j.id === props.id)!);
+  const job = computed(() => (last = jobs().find((j) => j.id === props.id) ?? last));
+  const done = computed(() => job().state.kind === "done");
   return (
     <>
-      <Toolbar>{hasPreview() ? <compare.Tools /> : null}</Toolbar>
+      <Ambient job={job} />
+      {() => (done() ? <Finished job={job} /> : <Live job={job} />)}
       {job().warning && (job().state.kind === "loading" || job().state.kind === "running") ? (
-        <View class="flex-row items-center gap-2 bg-warning-soft px-5 py-2 border-b border-border">
-          <Icon name="alert" size={14} color="warning" />
-          <Text class="flex-1 text-[11px] text-warning">{job().warning!}</Text>
+        <View class="absolute left-5 right-5 bottom-[100px] items-center" style={{ pointerEvents: "none" }}>
+          <View class="max-w-[520px] flex-row items-center gap-2.5 rounded-[16px] corner-squircle px-3.5 py-2.5" style={glass("panel")}>
+            <Icon name="alert" size={15} color="warning" />
+            <Text class="shrink text-[11px] leading-4 text-foreground">{job().warning!}</Text>
+          </View>
         </View>
       ) : null}
+      <Dock job={job} />
+    </>
+  );
+}
+
+function JobToolbar(props: { job: () => Job; children?: JSX.Element }) {
+  const name = () => fileName(props.job().state.kind === "done" ? props.job().output : props.job().input);
+  const detail = () => {
+    const { info } = props.job();
+    return info.image
+      ? `${sizes(props.job())} · ${t("job.image")}`
+      : `${sizes(props.job())} · ${t("job.frames", { count: String(info.frames) })} · ${Math.round(info.fps * 100) / 100} fps`;
+  };
+  return <Toolbar title={name()} detail={detail()}>{props.children}</Toolbar>;
+}
+
+/** The latest before/after preview the CLI wrote; until there is one, the input's still. */
+function Live(props: { job: () => Job }) {
+  const { job } = props;
+  const hasPreview = computed(() => job().preview !== null);
+  const compare = createCompare({ id: untracked(job).id, input: () => job().preview!.input, output: () => job().preview!.output, aspect: () => job().info.width / job().info.height, label: () => modelName(job()) });
+  return (
+    <>
       {hasPreview() ? (
         <compare.Stage />
       ) : (
-        <View class="flex-1 items-center justify-center gap-4 bg-canvas">
-          {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="w-64 h-36 rounded-lg object-cover" style={{ boxShadow: "0 0 0 0.5px #00000026, 0 12px 32px #00000026" }} /> : null}
-          {() => {
-            const kind = job().state.kind;
-            const stopped = kind === "failed" || kind === "cancelled";
-            return (
-              <>
-                <Text class={`max-w-[440px] text-center text-[13px] leading-5 ${kind === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
-                  {kind === "queued"
-                    ? t("live.queued")
-                    : kind === "loading" || kind === "running"
-                      ? job().info.image ? t("live.image") : t("live.waiting")
-                      : status(job(), now())}
-                </Text>
-                {stopped ? <Button label={t("job.retry")} icon="retry" size="lg" glass onPress={() => retry(job().id)} /> : null}
-              </>
-            );
-          }}
-        </View>
+        <Framed job={job}>
+          {job().thumbnail ? <Image src={fileUrl(job().thumbnail!)} class="absolute inset-0 object-cover" /> : null}
+        </Framed>
       )}
+      <JobToolbar job={job}>{hasPreview() ? <compare.Tools /> : null}</JobToolbar>
     </>
   );
 }
 
 const finishedView = signal<"video" | "compare">("video");
 
-function Finished() {
-  const job = untracked(() => selected()!);
+function Finished(props: { job: () => Job }) {
+  const job = untracked(props.job);
   // An image compares with its source at full size; a video with the last preview frame.
   const comparing = () => job.info.image || (finishedView() === "compare" && job.preview !== null);
   const compare = createCompare({
+    id: job.id,
     input: () => (job.info.image ? job.input : job.preview!.input),
     output: () => (job.info.image ? job.output : job.preview!.output),
     aspect: () => job.info.width / job.info.height,
     label: () => modelName(job),
     // The finished view's own controls share the toolbar, so the modes give up their labels sooner.
-    narrow: () => windowSize().width < 1400,
+    narrow: () => windowSize().width < 1240,
   });
   return (
     <>
-      <Toolbar>
+      {comparing() ? (
+        <compare.Stage />
+      ) : (
+        <Framed job={props.job}>
+          <Video src={fileUrl(job.output)} controls paused class="absolute inset-0" />
+        </Framed>
+      )}
+      <JobToolbar job={props.job}>
         {job.preview && !job.info.image ? (
           <Segmented
             id="finished-view"
@@ -619,18 +604,7 @@ function Finished() {
           />
         ) : null}
         {comparing() ? <compare.Tools /> : null}
-        <Glass class="px-1">
-          <ToolbarItem icon="folder" tooltip={t("finished.reveal")} testID="reveal" onPress={() => revealPath(job.output)} />
-          <ToolbarItem icon="external" tooltip={t("finished.open")} testID="open-output" onPress={() => openPath(job.output)} />
-        </Glass>
-      </Toolbar>
-      {comparing() ? (
-        <compare.Stage />
-      ) : (
-        <View class="flex-1 bg-black">
-          <Video src={fileUrl(job.output)} controls paused class="flex-1" />
-        </View>
-      )}
+      </JobToolbar>
     </>
   );
 }

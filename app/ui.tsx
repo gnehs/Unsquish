@@ -1,6 +1,7 @@
-import { signal, computed, untracked, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens } from "nsh";
+import { signal, computed, createMotion, reduceMotion, untracked, windowSize, View, Text, Image, token, type JSX, type ImageAsset, type Tokens, type ViewStyle } from "nsh";
 import { Select, Tooltip, Dialog } from "nsh/base";
 import { glass } from "./glass";
+import { springing } from "./motion";
 
 import plus from "./icons/plus.svg";
 import settings from "./icons/settings.svg";
@@ -79,7 +80,8 @@ const inks: Record<Variant, Color> = {
 const sizes = {
   sm: { box: "h-6 px-2.5 rounded-[6px]", square: "w-6 px-0", text: "text-[13px]", icon: 14 },
   md: { box: "h-7 px-3 rounded-[7px]", square: "w-7 px-0", text: "text-[13px]", icon: 15 },
-  lg: { box: "h-9 px-5 rounded-full", square: "w-9 px-0", text: "text-[13px]", icon: 16 },
+  lg: { box: "h-9 px-5 rounded-full", square: "w-9 px-0", text: "text-[13px] font-medium", icon: 16 },
+  xl: { box: "h-11 px-7 rounded-full", square: "w-11 px-0", text: "text-[15px] font-semibold", icon: 18 },
 };
 
 export function Button(props: {
@@ -103,12 +105,12 @@ export function Button(props: {
       accessibilityLabel={props.label ?? props.tooltip}
       tooltip={props.tooltip ? <Tip text={props.tooltip} /> : undefined}
       onPress={() => !props.disabled && props.onPress()}
-      class={`flex-row items-center justify-center gap-1.5 transition-colors duration-100 ${size.box} ${props.label ? "" : size.square} ${props.glass ? "" : props.disabled ? "bg-muted" : surfaces[variant()]}`}
+      class={`flex-row items-center justify-center gap-1.5 transition-all duration-100 active:scale-[0.97] motion-reduce:active:scale-100 ${size.box} ${props.label ? "" : size.square} ${props.glass ? "" : props.disabled ? "bg-muted" : surfaces[variant()]}`}
       style={props.glass ? glass(variant() === "primary" ? "primary" : "control", !props.disabled) : undefined}
     >
       {props.icon ? <Icon name={props.icon} size={size.icon} color={props.disabled ? "tertiary" : inks[variant()]} /> : null}
       {props.label ? (
-        <Text class={`${size.text} ${props.size === "lg" ? "font-medium" : ""} ${props.disabled ? "text-muted-foreground" : labels[variant()]}`}>
+        <Text class={`${size.text} ${props.disabled ? "text-muted-foreground" : labels[variant()]}`}>
           {props.label}
         </Text>
       ) : null}
@@ -137,7 +139,7 @@ export function ToolbarButton(props: { icon: IconName; tooltip: string; testID?:
       accessibilityLabel={props.tooltip}
       tooltip={<Tip text={props.tooltip} />}
       onPress={props.onPress}
-      class="size-9 items-center justify-center rounded-full"
+      class="size-9 items-center justify-center rounded-full transition-all duration-100 active:scale-[0.95] motion-reduce:active:scale-100"
       style={glass("control", true)}
     >
       <Icon name={props.icon} size={16} color="foreground" />
@@ -145,8 +147,8 @@ export function ToolbarButton(props: { icon: IconName; tooltip: string; testID?:
   );
 }
 
-/** A glyph that shares a toolbar capsule with others: put several in one `Glass`. */
-export function ToolbarItem(props: { icon: IconName; tooltip: string; testID?: string; onPress: () => void }) {
+/** A glyph that shares a glass surface with others; `filled` sets one apart on the dock. */
+export function ToolbarItem(props: { icon: IconName; tooltip: string; testID?: string; filled?: boolean; onPress: () => void }) {
   return (
     <View
       role="button"
@@ -154,7 +156,7 @@ export function ToolbarItem(props: { icon: IconName; tooltip: string; testID?: s
       accessibilityLabel={props.tooltip}
       tooltip={<Tip text={props.tooltip} />}
       onPress={props.onPress}
-      class="size-7 items-center justify-center rounded-full transition-colors duration-100 hover:bg-fill active:bg-fill-hover"
+      class={`items-center justify-center rounded-full transition-all duration-100 active:scale-[0.95] motion-reduce:active:scale-100 ${props.filled ? "size-9 bg-fill hover:bg-fill-hover active:bg-fill-active" : "size-7 hover:bg-fill active:bg-fill-hover"}`}
     >
       <Icon name={props.icon} size={15} color="foreground" />
     </View>
@@ -189,8 +191,7 @@ export function Segmented<T extends string | number>(props: {
           left: thumb()?.x ?? 0,
           width: thumb()?.width ?? 0,
           opacity: thumb() ? 1 : 0,
-          transitionProperty: "all",
-          transitionTimingFunction: "spring(520, 38)",
+          ...springing("all", 520, 38),
         }}
       />
       {props.options.map((option, index) => {
@@ -235,6 +236,9 @@ export function Segmented<T extends string | number>(props: {
   );
 }
 
+/** What a menu grows from and shrinks back to. */
+const grown = { opacity: 0, scale: 0.97 };
+
 /** A pop-up button as the system's forms show it: the value and a pair of chevrons, no bezel until
  * the pointer is over it. Items with `details` list them under their titles, a paragraph each. */
 export function Dropdown<T extends string>(props: {
@@ -276,6 +280,8 @@ export function Dropdown<T extends string>(props: {
       }
       {...look}
       popupStyle={glass("menu")}
+      popupStartingStyle={reduceMotion() ? undefined : grown}
+      popupEndingStyle={reduceMotion() ? undefined : grown}
     />
   );
 }
@@ -311,11 +317,22 @@ const fills = { primary: "bg-primary", success: "bg-success", destructive: "bg-d
 export function Bar(props: { value: number; tone?: "primary" | "success" | "destructive" | "muted"; height?: number; busy?: boolean }) {
   const h = props.height ?? 4;
   return (
-    <View class={`w-full rounded-full bg-track overflow-hidden ${props.busy ? "animate-pulse" : ""}`} style={{ height: h }}>
+    <View class={`w-full rounded-full bg-track overflow-hidden ${props.busy ? "animate-pulse motion-reduce:animate-none" : ""}`} style={{ height: h }}>
       <View
         class={`rounded-full ${fills[props.tone ?? "primary"]}`}
-        style={{ height: h, width: `${Math.max(0, Math.min(100, props.value))}%`, transitionProperty: "all", transitionDuration: 400, transitionTimingFunction: "ease-out" }}
+        style={{ height: h, width: `${Math.max(0, Math.min(100, props.value))}%`, transitionProperty: reduceMotion() ? "none" : "all", transitionDuration: 400, transitionTimingFunction: "ease-out" }}
       />
+    </View>
+  );
+}
+
+/** A dialog's panel, rising into place as the dialog fades in. */
+export function Panel(props: { class: string; style?: ViewStyle; children: JSX.Element }) {
+  const arrival = createMotion({ initial: { translateY: 10, scale: 0.97 } });
+  arrival.play({ keyframes: { translateY: [10, 0], scale: [0.97, 1] }, spring: { stiffness: 420, damping: 36 } });
+  return (
+    <View class={props.class} style={{ ...props.style, transform: arrival.style.transform }}>
+      {props.children}
     </View>
   );
 }
@@ -327,9 +344,29 @@ type Question = {
   /** Choices asked with the question, between its text and its buttons. */
   body?: () => JSX.Element;
   cancel: string;
-  /** The answers, right of `cancel` in this order: `ask` resolves with the chosen one's `id`. */
-  actions: { id: string; label: string; variant?: Variant }[];
+  /** The answers, right of `cancel` in this order: `ask` resolves with the chosen one's `id`. Those
+   * with a `detail`, what choosing it gives (if it is one thing), are tall and share the panel's width. */
+  actions: { id: string; label: string; variant?: Variant; detail?: () => string }[];
 };
+
+type Action = Question["actions"][number];
+
+/** An answer that says what choosing it gives. */
+function Choice(props: Action & { onPress: () => void }) {
+  const variant = props.variant ?? "secondary";
+  return (
+    <View
+      role="button"
+      testID={`ask-${props.id}`}
+      accessibilityLabel={`${props.label} ${props.detail?.() ?? ""}`.trim()}
+      onPress={props.onPress}
+      class={`${props.detail?.() ? "h-16" : "h-12"} flex-1 items-center justify-center rounded-[16px] corner-squircle transition-all duration-100 active:scale-[0.97] motion-reduce:active:scale-100 ${surfaces[variant]}`}
+    >
+      <Text class={`text-[20px] font-bold tracking-tight ${labels[variant]}`}>{props.label}</Text>
+      {props.detail?.() ? <Text class={`text-[11px] tabular-nums ${variant === "primary" ? "text-primary-foreground" : "text-muted-foreground"}`}>{props.detail()}</Text> : null}
+    </View>
+  );
+}
 
 const question = signal<(Question & { answer: (id: string | null) => void }) | null>(null);
 
@@ -362,20 +399,29 @@ export function Prompt() {
         const q = question();
         if (!q) return null;
         return (
-          <View class="w-[360px] gap-4 rounded-[22px] corner-squircle p-5" style={glass("panel")}>
+          <Panel class="w-[400px] gap-5 rounded-[26px] corner-squircle p-5" style={glass("panel")}>
             <View class="gap-1">
-              <Text class="text-[15px] font-bold text-popover-foreground">{q.title}</Text>
+              <Text role="header" class="text-[17px] font-bold tracking-tight text-popover-foreground">{q.title}</Text>
               {q.description ? <Text class="text-[13px] leading-5 text-muted-foreground">{q.description}</Text> : null}
             </View>
             {q.body?.() ?? null}
-            <View class="flex-row items-center gap-2">
-              <Button label={q.cancel} size="lg" testID="ask-cancel" onPress={() => answer(null)} />
-              <View class="flex-1" />
-              {q.actions.map((action) => (
-                <Button label={action.label} size="lg" variant={action.variant} testID={`ask-${action.id}`} onPress={() => answer(action.id)} />
-              ))}
-            </View>
-          </View>
+            {q.actions.some((action) => action.detail) ? (
+              <View class="gap-2">
+                <View class="flex-row gap-2">
+                  {q.actions.map((action) => <Choice {...action} onPress={() => answer(action.id)} />)}
+                </View>
+                <Button label={q.cancel} size="lg" variant="ghost" testID="ask-cancel" onPress={() => answer(null)} />
+              </View>
+            ) : (
+              <View class="flex-row items-center gap-2">
+                <Button label={q.cancel} size="lg" testID="ask-cancel" onPress={() => answer(null)} />
+                <View class="flex-1" />
+                {q.actions.map((action) => (
+                  <Button label={action.label} size="lg" variant={action.variant} testID={`ask-${action.id}`} onPress={() => answer(action.id)} />
+                ))}
+              </View>
+            )}
+          </Panel>
         );
       }}
     </Dialog>

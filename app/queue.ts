@@ -99,6 +99,8 @@ export interface Job {
   preview: Preview | null;
   /** A small still from the input, for the queue's rows. */
   thumbnail: string | null;
+  /** The same still, tiny and blurred: the colors behind the frame. */
+  ambient: string | null;
   /** Set when `relayvsr` warns that an image needs more memory than this Mac holds comfortably. */
   warning: string | null;
 }
@@ -273,7 +275,7 @@ export type Task = Probed & { options: Options };
 
 export function add(tasks: Task[]) {
   for (const { input, info, options } of tasks) {
-    const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null, warning: null };
+    const job: Job = { id: String(nextId++), input, output: outputPath(input, options), info, options, state: { kind: "queued" }, preview: null, thumbnail: null, ambient: null, warning: null };
     jobs.update((list) => [...list, job]);
     thumbnail(job);
   }
@@ -284,12 +286,13 @@ export function add(tasks: Task[]) {
 async function thumbnail(job: Job) {
   const dir = `${previewRoot}/${job.id}`;
   const path = `${dir}/thumb.jpg`;
+  const ambient = `${dir}/ambient.jpg`;
   const seek = job.info.image ? [] : ["-ss", ((job.info.frames / Math.max(1, job.info.fps)) * 0.3).toFixed(2)];
   await fs.mkdir(dir, { recursive: true });
   const result = await process
-    .run(await command("ffmpeg"), ["-v", "error", "-y", ...seek, "-i", job.input, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "3", path])
+    .run(await command("ffmpeg"), ["-v", "error", "-y", ...seek, "-i", job.input, "-filter_complex", "scale=480:-2,split[still][soft];[soft]scale=48:-2,gblur=sigma=5,eq=saturation=1.8,scale=480:-2:flags=bicubic[ambient]", "-map", "[still]", "-frames:v", "1", "-q:v", "3", path, "-map", "[ambient]", "-frames:v", "1", "-q:v", "3", ambient])
     .catch(() => null);
-  if (result?.code === 0) update(job.id, () => ({ thumbnail: path }));
+  if (result?.code === 0) update(job.id, () => ({ thumbnail: path, ambient }));
 }
 
 export async function remove(id: string) {
@@ -324,11 +327,11 @@ export function clearFinished() {
 
 const cancelled = new Set<string>();
 
-async function clearPreviews(id: string, keepThumbnail = false) {
+async function clearPreviews(id: string, keepStills = false) {
   const dir = `${previewRoot}/${id}`;
   if (!(await fs.exists(dir))) return;
   for (const name of await fs.readdir(dir)) {
-    if (keepThumbnail && name === "thumb.jpg") continue;
+    if (keepStills && ["thumb.jpg", "ambient.jpg"].includes(name)) continue;
     await fs.unlink(`${dir}/${name}`).catch(() => {});
   }
 }

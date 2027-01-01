@@ -110,7 +110,7 @@
         "grouped": "#f5f5f5",
         "glass": "#ffffffcc",
         "glass-menu": "#ffffff57",
-        "glass-panel": "#ffffff52",
+        "glass-panel": "#ffffff80",
         "glass-control": "#ffffff8f",
         "glass-primary": "#7c4dffe0",
         "glass-accent-label": "#7c4dffc7",
@@ -119,6 +119,11 @@
         "glass-line": "#00000029",
         "glass-shine": "#ffffff00",
         "glass-shadow": "#0000001a",
+        "stage-wash": "#f2f2f2ad",
+        "stage-edge": "#f2f2f2cc",
+        "frame-line": "#0000001f",
+        "frame-shadow": "#00000029",
+        "knob-ink": "#3b3944",
         "tertiary": "#b4b4b8"
       },
       "dark": {
@@ -165,7 +170,7 @@
         "grouped": "#ffffff0d",
         "glass": "#3a3a3ccc",
         "glass-menu": "#2c2c2c6b",
-        "glass-panel": "#2c2c2c94",
+        "glass-panel": "#2c2c2cc2",
         "glass-control": "#ffffff14",
         "glass-primary": "#9a74ffe0",
         "glass-accent-label": "#7c4dffc7",
@@ -174,6 +179,11 @@
         "glass-line": "#0000007a",
         "glass-shine": "#ffffff24",
         "glass-shadow": "#0000006b",
+        "stage-wash": "#14141499",
+        "stage-edge": "#141414d9",
+        "frame-line": "#ffffff1f",
+        "frame-shadow": "#0000008f",
+        "knob-ink": "#3b3944",
         "tertiary": "#5c5c60"
       }
     }
