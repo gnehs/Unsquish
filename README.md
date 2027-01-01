@@ -3,21 +3,21 @@
 English | [繁體中文](README.zh-Hant.md)
 
 Unsquish upscales videos and images ×2 or ×4 on an Apple silicon Mac with
-[RelayVSR](https://github.com/kopperx/RelayVSR), on the GPU's neural accelerators where it has them
-(M5 and later). It is a Mac app with a batch queue and live before/after preview, and a `relayvsr`
-command it runs, ported from PyTorch to Rust and [MLX](https://github.com/ml-explore/mlx).
+[RelayVSR](https://github.com/kopperx/RelayVSR), ported from PyTorch to Rust and
+[MLX](https://github.com/ml-explore/mlx). It is a Mac app with a batch queue and live before/after
+preview, driven by a `relayvsr` command. On Macs with neural accelerators (M5 and later), it runs
+on them.
 
 ![Unsquish upscaling a 540p clip ×4, with the queue on the left and a before/after preview of the latest frame](docs/app.webp)
 
-On an M5 Pro, the 80-frame 960×540 demo clip takes about 50 s at ×4 (to 3840×2160) and 11 to 14 s
-at ×2. The PyTorch MPS version took 240 s at ×4. M1 to M4 have no neural accelerators, so they run
-a slower path: on the same M5 Pro it takes 153 s at ×4 and 35 s at ×2, and needs 4 GB more
-memory. It has not been measured on an M1 to M4 itself.
+On an M5 Pro, the 80-frame 960×540 demo clip upscales ×4 (to 3840×2160) in about 50 s and ×2 in
+11–14 s — against 240 s at ×4 for the PyTorch MPS version. M1–M4 have no neural accelerators and
+take a slower path: on the same M5 Pro, 153 s at ×4 and 35 s at ×2, using 4 GB more memory (not yet
+measured on an M1–M4 itself).
 
-A fast mode uses macOS's own super resolution instead of RelayVSR. It takes about 2.4 s at ×4 and
-0.7 s at ×2 on the same clip, with softer detail, and needs no model download. A balanced mode
-uses macOS's better scaler, with cleaner edges: about 11 s at either scale. macOS downloads its
-model on first use.
+Two other modes skip RelayVSR for macOS's own super resolution: fast (about 2.4 s at ×4, 0.7 s at
+×2, softer detail, no download) and balanced (cleaner edges, about 11 s at either scale, macOS
+downloads its scaler on first use).
 
 ## Install
 
