@@ -457,7 +457,7 @@ fn run(args: &Args, reporter: Arc<Reporter>) -> Result<(), Box<dyn std::error::E
     let (frames, mut writer): (Box<dyn Iterator<Item = _>>, Output) = match image {
         Some(image) => {
             let alpha = image.alpha.then_some(args.input.as_path());
-            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(ImageWriter::create(&args.output, size, alpha)?))
+            (Box::new(std::iter::once(Ok(image.rgb))), Output::Image(ImageWriter::create(&args.output, size, alpha, image.profile)?))
         }
         None => {
             let frames = FrameReader::open(&args.input, &info, args.decoder)?

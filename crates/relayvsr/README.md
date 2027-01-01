@@ -139,7 +139,7 @@ At 4x, fast runs one 4x pass rather than two 2x passes: two were 27.6 dB from th
 cargo run -p relayvsr --release --bin relayvsr -- photo.jpg photo.x4.png
 ```
 
-An input ending in `.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`, `.webp`, `.avif`, `.bmp`, `.tif` or `.tiff` is read as an image, turned upright by its EXIF orientation. It runs as a one-frame stream: Wan draws its keyframe and Flash decodes the frame with that keyframe at both ends of the window. The output's extension picks the format. A PNG keeps the source's transparency, its alpha channel upscaled with Lanczos. `--scale`, `--seed`, `--weights` and `--progress` work as for a video.
+An input ending in `.png`, `.jpg`, `.jpeg`, `.heic`, `.heif`, `.webp`, `.avif`, `.bmp`, `.tif` or `.tiff` is read as an image, turned upright by its EXIF orientation. It runs as a one-frame stream: Wan draws its keyframe and Flash decodes the frame with that keyframe at both ends of the window. The output's extension picks the format. A PNG keeps the source's transparency, its alpha channel upscaled with Lanczos. A PNG or a JPEG also keeps the source's color profile, such as the Display P3 of an iPhone's photos; a gray or CMYK image comes out as RGB without one, and CMYK colors shift. `--scale`, `--seed`, `--weights` and `--progress` work as for a video.
 
 Memory grows with the image's size rather than staying flat as a video's does, when the image runs whole:
 

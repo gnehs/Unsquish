@@ -7,8 +7,9 @@ queues them and runs them one at a time through the `relayvsr` command in `crate
   toolbar. Adding them asks whether to upscale x2 or x4, with the last choice as the default; a
   task keeps that scale once it is queued. Each result is
   written beside its input as `<name>.x2.mp4` or `<name>.x4.mp4`. An image becomes
-  `<name>.x4.jpg` if it was a JPEG and `<name>.x4.png` otherwise (keeping transparency), with the
-  source's extension added to the name when two inputs would write the same file. Rows show a
+  `<name>.x4.jpg` if it was a JPEG and `<name>.x4.png` otherwise, with the source's extension added
+  to the name when two inputs would write the same file. It keeps the source's color profile, and
+  a PNG its transparency. Rows show a
   still from the input, and right-clicking a row shows it in Finder, retries, cancels or removes
   it.
 - **Countdown.** Each task shows its frames, speed in frames per second and time left, from the

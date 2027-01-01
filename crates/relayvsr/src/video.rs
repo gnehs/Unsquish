@@ -4,6 +4,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::thread::JoinHandle;
 
@@ -578,6 +579,9 @@ pub struct Image {
     pub rgb: Vec<u8>,
     /// Whether the source has an alpha channel, which [`ImageWriter`] carries over.
     pub alpha: bool,
+    /// The ICC profile that says what colors `rgb` stands for, such as the Display P3 of an
+    /// iPhone's photos, which [`ImageWriter`] carries over too.
+    pub profile: Option<Vec<u8>>,
 }
 
 impl Image {
@@ -588,7 +592,7 @@ impl Image {
         if (width, height) == (self.width, self.height) {
             return Ok(self);
         }
-        let Self { width: source_width, height: source_height, rgb, alpha } = self;
+        let Self { width: source_width, height: source_height, rgb, alpha, profile } = self;
         let output = Command::new("ffmpeg")
             .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{source_width}x{source_height}"), "-i", "-"])
             .args(["-vf", &format!("scale={width}:{height}:flags=lanczos"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
@@ -607,7 +611,7 @@ impl Image {
         if !output.status.success() || output.stdout.len() != width * height * 3 {
             return Err(Error::Video(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
         }
-        Ok(Self { width, height, rgb: output.stdout, alpha })
+        Ok(Self { width, height, rgb: output.stdout, alpha, profile })
     }
 }
 
@@ -649,7 +653,58 @@ pub fn read_image(path: &Path) -> Result<Image> {
     };
     let pix_fmt = probe_entries(path, "v:0", "stream=pix_fmt")?.into_iter().next().unwrap_or_default();
     let alpha = pix_fmt == "pal8" || ["rgba", "bgra", "argb", "abgr", "ya", "yuva", "gbrap"].iter().any(|p| pix_fmt.starts_with(p));
-    Ok(Image { width, height, rgb, alpha })
+    Ok(Image { width, height, rgb, alpha, profile: color_profile(path) })
+}
+
+/// The ICC profile of the image at `path`, through macOS's `sips`, as ffmpeg has no way to save one.
+/// A gray or CMYK image's is left out: it does not describe the RGB that ffmpeg decodes it to.
+fn color_profile(path: &Path) -> Option<Vec<u8>> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let file = std::env::temp_dir().join(format!("relayvsr-{}-{count}.icc", std::process::id()));
+    let ran = Command::new("/usr/bin/sips").arg("-x").arg(&file).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let profile = std::fs::read(&file).ok();
+    let _ = std::fs::remove_file(&file);
+    // Bytes 16 to 20 of a profile name the color space of the pixels it describes.
+    profile.filter(|profile| ran.is_ok_and(|status| status.success()) && profile.get(16..20) == Some(b"RGB "))
+}
+
+/// Everything in a TIFF before the pixels of an RGB24 image. A TIFF hands ffmpeg a color profile
+/// with the pixels, which a bare `rawvideo` pipe cannot.
+fn tiff_header(width: usize, height: usize, profile: &[u8]) -> Vec<u8> {
+    const SHORT: u16 = 3;
+    const LONG: u16 = 4;
+    const UNDEFINED: u16 = 7;
+    // The header and the directory: a count, 12 entries of 12 bytes, and no next directory.
+    let depths = 8 + 2 + 12 * 12 + 4;
+    let profile_at = depths + 6;
+    let pixels = profile_at + profile.len();
+    let entries: [(u16, u16, usize, usize); 12] = [
+        (256, LONG, 1, width),
+        (257, LONG, 1, height),
+        (258, SHORT, 3, depths),               // bits per channel
+        (259, SHORT, 1, 1),                    // no compression
+        (262, SHORT, 1, 2),                    // RGB
+        (273, LONG, 1, pixels),                // one strip, starting here
+        (274, SHORT, 1, 1),                    // upright
+        (277, SHORT, 1, 3),                    // channels
+        (278, LONG, 1, height),                // rows in the strip
+        (279, LONG, 1, width * height * 3),    // bytes in the strip
+        (284, SHORT, 1, 1),                    // channels interleaved
+        (34675, UNDEFINED, profile.len(), profile_at),
+    ];
+    let mut out = b"II*\0\x08\0\0\0\x0c\0".to_vec();
+    for (tag, kind, count, value) in entries {
+        out.extend(tag.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        // Little-endian, so a lone SHORT reads the same from a LONG's four bytes.
+        out.extend((count as u32).to_le_bytes());
+        out.extend((value as u32).to_le_bytes());
+    }
+    out.extend([0; 4]);
+    out.extend([8, 0, 8, 0, 8, 0]);
+    out.extend(profile);
+    out
 }
 
 /// Writes one upscaled frame as an image whose format follows the output's extension. As with
@@ -659,16 +714,18 @@ pub struct ImageWriter {
     size: (usize, usize),
     /// The source image, whose alpha channel is upscaled with Lanczos and put back.
     alpha_source: Option<PathBuf>,
+    /// The source's ICC profile, put in a PNG or a JPEG.
+    profile: Option<Vec<u8>>,
     rgb: Option<Vec<u8>>,
 }
 
 impl ImageWriter {
     /// One frame of `size` (width, height).
-    pub fn create(output: &Path, size: (usize, usize), alpha_source: Option<&Path>) -> Result<Self> {
+    pub fn create(output: &Path, size: (usize, usize), alpha_source: Option<&Path>, profile: Option<Vec<u8>>) -> Result<Self> {
         if !is_image(output) {
             return Err(Error::Video(format!("{} needs an image extension such as .png", output.display())));
         }
-        Ok(Self { output: output.to_owned(), size, alpha_source: alpha_source.map(Path::to_owned), rgb: None })
+        Ok(Self { output: output.to_owned(), size, alpha_source: alpha_source.map(Path::to_owned), profile, rgb: None })
     }
 
     pub fn write(&mut self, frame: Vec<u8>) -> Result<()> {
@@ -686,9 +743,13 @@ impl ImageWriter {
         let (w, h) = self.size;
         let jpeg = matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg");
         let mut command = Command::new("ffmpeg");
-        command
-            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-            .args(["-s", &format!("{w}x{h}"), "-i", "-"]);
+        command.args(["-v", "error", "-y"]);
+        let header = self.profile.map_or(vec![], |profile| tiff_header(w, h, &profile));
+        if header.is_empty() {
+            command.args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{w}x{h}"), "-i", "-"]);
+        } else {
+            command.args(["-f", "tiff_pipe", "-frame_size", &(header.len() + rgb.len()).to_string(), "-i", "-"]);
+        }
         if let Some(source) = self.alpha_source.as_ref().filter(|_| !jpeg) {
             command.arg("-i").arg(source).args([
                 "-filter_complex",
@@ -706,7 +767,10 @@ impl ImageWriter {
             .stderr(Stdio::piped())
             .spawn()
             .and_then(|mut child| {
-                child.stdin.take().unwrap().write_all(&rgb)?;
+                let mut stdin = child.stdin.take().unwrap();
+                stdin.write_all(&header)?;
+                stdin.write_all(&rgb)?;
+                drop(stdin);
                 child.wait_with_output()
             })
             .map_err(|e| Error::Video(format!("cannot run ffmpeg: {e}")))?;
@@ -768,6 +832,24 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
         assert_eq!((info.width, info.height, frames), (48, 64, 3));
+    }
+
+    #[test]
+    fn an_image_keeps_its_color_profile() {
+        let p3 = std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap();
+        let rgb: Vec<u8> = (0..64 * 48 * 3).map(|i| (i % 251) as u8).collect();
+        for extension in ["png", "jpg"] {
+            let path = std::env::temp_dir().join(format!("relayvsr-{}-p3.{extension}", std::process::id()));
+            let mut writer = ImageWriter::create(&path, (64, 48), None, Some(p3.clone())).unwrap();
+            writer.write(rgb.clone()).unwrap();
+            writer.finish().unwrap();
+            let image = read_image(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(image.profile.as_ref(), Some(&p3), "{extension}");
+            if extension == "png" {
+                assert_eq!(image.rgb, rgb);
+            }
+        }
     }
 
     #[test]
